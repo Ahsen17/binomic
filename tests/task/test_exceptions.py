@@ -1,5 +1,9 @@
 from binomic.base import BinomicError
-from binomic.task import DuplicateTaskError, TaskDiscoveryError, TaskNotFoundError
+from binomic.task import (
+    DuplicateTaskError,
+    TaskDiscoveryError,
+    TaskNotFoundError,
+)
 
 
 class TestExceptionHierarchy:

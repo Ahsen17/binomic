@@ -12,7 +12,11 @@ from binomic.broker.exceptions import (
     DeadLetterEntryNotFoundError,
     QueueCapacityError,
 )
-from binomic.broker.message import DeadLetterEntry, Message, MessageEntry
+from binomic.broker.message import (
+    DeadLetterEntry,
+    Message,
+    MessageEntry,
+)
 from binomic.broker.protocols import (
     Broker,
     BrokerDeadLetterCapability,

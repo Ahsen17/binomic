@@ -1,5 +1,9 @@
 from .discover import autodiscover
-from .exceptions import DuplicateTaskError, TaskDiscoveryError, TaskNotFoundError
+from .exceptions import (
+    DuplicateTaskError,
+    TaskDiscoveryError,
+    TaskNotFoundError,
+)
 from .registry import TaskRegistry
 from .scheduler import TaskScheduler
 from .types import OnDeadHook, OnDeadReason, TaskSpec

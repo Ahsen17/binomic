@@ -2,7 +2,7 @@
 
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,10 +11,34 @@ from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 from pytest_mock import MockerFixture
 
-from binomic.broker import Broker, Message, QueueCapacityError, RedisBroker
-from binomic.client import Binomic, BinomicConfig, BinomicFactory, DeadLetters
-from binomic.otel.signatures import MESSAGING_DESTINATION_NAME, TASK_NAME
-from binomic.task import TaskDiscoveryError, TaskNotFoundError
+from binomic.base import (
+    ConfigurationError,
+    UnsupportedError,
+    ValidationError,
+)
+from binomic.broker import (
+    Broker,
+    Message,
+    QueueCapacityError,
+    RedisBroker,
+)
+from binomic.broker.constants import DEFAULT_NAMESPACE
+from binomic.client import (
+    Binomic,
+    BinomicConfig,
+    BinomicFactory,
+    DeadLetters,
+)
+from binomic.otel.signatures import (
+    MESSAGING_DESTINATION_NAME,
+    TASK_NAME,
+)
+from binomic.task import (
+    DuplicateTaskError,
+    TaskDiscoveryError,
+    TaskNotFoundError,
+    TaskSpec,
+)
 
 APP_SOURCE = """\
 from binomic.task import task
@@ -65,7 +89,9 @@ def make_client(
     if root not in sys.path:
         sys.path.insert(0, root)
 
-    def _make(module_name: str = "clientapp", **overrides: Any) -> Binomic:
+    def _make(
+        module_name: str | Sequence[str] = "clientapp", **overrides: Any
+    ) -> Binomic:
 
         fields: dict[str, Any] = {"config": config}
         fields.update(overrides)
@@ -92,6 +118,87 @@ class TestConstruction:
 
         with pytest.raises(TaskDiscoveryError, match="not found"):
             make_client(module_name="no_such_pkg_xyz")
+
+    @pytest.mark.parametrize("bad_modules", ["", [], ["a", "a"], ["a", "a.b"]])
+    def test_invalid_module_names_rejected(
+        self,
+        make_client: Callable[..., Binomic],
+        bad_modules: str | list[str],
+    ) -> None:
+
+        with pytest.raises(ValidationError):
+            make_client(module_name=bad_modules)
+
+    async def test_autodiscovers_multiple_packages_and_uses_default_namespace(
+        self,
+        make_client: Callable[..., Binomic],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+
+        for pkg_name, fn_name, mode_clause in (
+            ("c_mod_a", "multi_direct", 'mode="direct"'),
+            ("c_mod_b", "multi_cron", 'mode="cron", cron="*/5 * * * *"'),
+        ):
+            pkg = tmp_path / pkg_name
+            pkg.mkdir()
+            (pkg / "__init__.py").touch()
+            (pkg / "tasks.py").write_text(
+                "from binomic.task import task\n\n\n"
+                f'@task("default", {mode_clause})\n'
+                f"async def {fn_name}() -> None: ...\n",
+                encoding="utf-8",
+            )
+
+        monkeypatch.syspath_prepend(tmp_path)
+
+        master = mocker.Mock()
+        master.start = mocker.AsyncMock()
+        master.close = mocker.AsyncMock()
+        captured_master = mocker.patch(
+            "binomic.client.client.Master", return_value=master
+        )
+
+        client = make_client(module_name=["c_mod_a", "c_mod_b"])
+
+        assert client._module_name == ("c_mod_a", "c_mod_b")
+        assert {"multi_direct", "multi_cron"} <= {spec.name for spec in client._registry}
+
+        async with client:
+            assert isinstance(client._broker, RedisBroker)
+            assert client._broker._group == DEFAULT_NAMESPACE
+            assert captured_master.call_args.kwargs["module_name"] == (
+                "c_mod_a",
+                "c_mod_b",
+            )
+            assert client._scheduler is not None
+            assert client._scheduler._scheduler is not None
+            jobs = client._scheduler._scheduler.get_jobs()
+            assert [job.args[1].task for job in jobs] == ["multi_cron"]
+
+    def test_duplicate_task_names_across_packages_fail(
+        self,
+        make_client: Callable[..., Binomic],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+
+        for pkg_name in ("c_dup_a", "c_dup_b"):
+            pkg = tmp_path / pkg_name
+            pkg.mkdir()
+            (pkg / "__init__.py").touch()
+            (pkg / "tasks.py").write_text(
+                "from binomic.task import task\n\n\n"
+                '@task("default", mode="direct")\n'
+                "async def duplicate_job() -> None: ...\n",
+                encoding="utf-8",
+            )
+
+        monkeypatch.syspath_prepend(tmp_path)
+
+        with pytest.raises(DuplicateTaskError):
+            make_client(module_name=["c_dup_a", "c_dup_b"])
 
 
 class TestSubmit:
@@ -146,8 +253,40 @@ class TestSubmit:
         client = make_client()
         await client.start()
 
-        with pytest.raises(ValueError, match="only supports"):
+        with pytest.raises(ValidationError, match="only supports") as excinfo:
             await client.submit(make_message(task="cronned"))
+
+        assert excinfo.value.extra == {"task": "cronned", "mode": "cron"}
+
+        await client.close()
+
+    async def test_malformed_scheduled_specs_raise_configuration_error(
+        self, make_client: Callable[..., Binomic]
+    ) -> None:
+
+        client = make_client()
+        client._registry._specs["bad_interval"] = TaskSpec(
+            name="bad_interval",
+            queue="default",
+            func=lambda: None,
+            mode="interval",
+            interval=0,
+        )
+
+        with pytest.raises(ConfigurationError, match="interval"):
+            await client._register_interval_cron_tasks()
+
+        client._registry._specs.pop("bad_interval")
+        client._registry._specs["bad_cron"] = TaskSpec(
+            name="bad_cron",
+            queue="default",
+            func=lambda: None,
+            mode="cron",
+            cron="",
+        )
+
+        with pytest.raises(ConfigurationError, match="cron"):
+            await client._register_interval_cron_tasks()
 
         await client.close()
 
@@ -334,7 +473,16 @@ class TestBinomicFactory:
         ).create()
 
         assert isinstance(client, Binomic)
-        assert client._module_name == "clientapp"
+        assert client._module_name == ("clientapp",)
+
+    def test_factory_rejects_invalid_module_names(self, config: BinomicConfig) -> None:
+
+        with pytest.raises(ValidationError):
+            BinomicFactory(
+                broker_dsn="redis://localhost:6379/0",
+                module_name=["pkg", "pkg.sub"],
+                config=config,
+            )
 
 
 class TestTelemetrySubmission:
@@ -709,5 +857,5 @@ class TestDeadLetters:
         client = make_client()
         client._broker = cast("Broker", object())
 
-        with pytest.raises(NotImplementedError, match="BrokerDeadLetterCapability"):
+        with pytest.raises(UnsupportedError, match="BrokerDeadLetterCapability"):
             await client.dead_letters("default")

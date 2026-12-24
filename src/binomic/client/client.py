@@ -1,11 +1,16 @@
 import contextlib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, Self
 
 import anyio
 import structlog
 from anyio import AsyncContextManagerMixin
 
+from binomic.base import (
+    ConfigurationError,
+    UnsupportedError,
+    ValidationError,
+)
 from binomic.broker import (
     BrokerDeadLetterCapability,
     BrokerFactory,
@@ -14,6 +19,7 @@ from binomic.broker import (
     Message,
     QueueCapacityError,
 )
+from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.client.dlq import DeadLetters
 from binomic.otel import otel
 from binomic.otel.signatures import (
@@ -25,6 +31,7 @@ from binomic.otel.signatures import (
     TASK_NAME,
 )
 from binomic.task import TaskRegistry, TaskScheduler, autodiscover
+from binomic.task.discover import normalize_module_names
 from binomic.worker import Master, MasterPolicy, WorkerPolicy
 
 if TYPE_CHECKING:
@@ -56,13 +63,13 @@ class Binomic(AsyncContextManagerMixin):
     def __init__(
         self,
         broker_dsn: str,
-        module_name: str,
+        module_name: str | Sequence[str],
         config: "BinomicConfig",
         **broker_kwargs: Any,
     ) -> None:
 
         self._broker_dsn = broker_dsn
-        self._module_name = module_name
+        self._module_name: tuple[str, ...] = normalize_module_names(module_name)
         self._config = config
         self._broker_kwargs = broker_kwargs
 
@@ -94,7 +101,7 @@ class Binomic(AsyncContextManagerMixin):
             self._broker = BrokerFactory(
                 dsn=self._broker_dsn,
                 queues=self._config.queues,
-                namespace=f"{self._module_name}",
+                namespace=DEFAULT_NAMESPACE,
                 capacity=self._config.capacity,
                 **self._broker_kwargs,
             ).create()
@@ -234,9 +241,10 @@ class Binomic(AsyncContextManagerMixin):
         spec = self._registry.get(message.task)
 
         if spec.mode != "direct":
-            raise ValueError(
+            raise ValidationError(
                 "Invalid task mode, `submit` only supports direct tasks. "
-                f"Received `{spec.mode}` task."
+                f"Received `{spec.mode}` task.",
+                extra={"task": message.task, "mode": spec.mode},
             )
 
         try:
@@ -275,9 +283,13 @@ class Binomic(AsyncContextManagerMixin):
         broker = await self._ensure_broker()
 
         if not isinstance(broker, BrokerDeadLetterCapability):
-            raise NotImplementedError(
+            raise UnsupportedError(
                 f"Broker {type(broker).__name__} does not implement "
-                "BrokerDeadLetterCapability; dead-letter management is unavailable"
+                "BrokerDeadLetterCapability; dead-letter management is unavailable",
+                extra={
+                    "broker": type(broker).__name__,
+                    "capability": "BrokerDeadLetterCapability",
+                },
             )
 
         return DeadLetters(broker, queue)
@@ -291,9 +303,14 @@ class Binomic(AsyncContextManagerMixin):
             match spec.mode:
                 case "interval":
                     if spec.interval is None or spec.interval <= 0:
-                        raise RuntimeError(
+                        raise ConfigurationError(
                             "Interval task must supply `interval` argument "
                             "and ensure it's greater than 0",
+                            extra={
+                                "task": spec.name,
+                                "mode": spec.mode,
+                                "interval": spec.interval,
+                            },
                         )
 
                     scheduler.interval(
@@ -304,9 +321,14 @@ class Binomic(AsyncContextManagerMixin):
 
                 case "cron":
                     if spec.cron is None or spec.cron == "":
-                        raise RuntimeError(
+                        raise ConfigurationError(
                             "Cron task must supply `cron` argument "
                             "and ensure it's not empty",
+                            extra={
+                                "task": spec.name,
+                                "mode": spec.mode,
+                                "cron": spec.cron,
+                            },
                         )
 
                     scheduler.cron(
@@ -373,13 +395,13 @@ class BinomicFactory:
     def __init__(
         self,
         broker_dsn: str,
-        module_name: str,
+        module_name: str | Sequence[str],
         config: "BinomicConfig",
         **broker_config: Any,
     ) -> None:
 
         self._broker_dsn = broker_dsn
-        self._module_name = module_name
+        self._module_name: tuple[str, ...] = normalize_module_names(module_name)
         self._config = config
         self._broker_config = broker_config
 

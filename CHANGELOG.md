@@ -1,3 +1,25 @@
+## [0.4.0] - 2026-12-24
+
+### 🚀 Features
+
+- *(base)* Add structured BinomicError and semantic subclasses
+- *(task)* Support multi-package discovery and BinomicError exceptions
+- *(worker)* Support multi-module loading and fixed namespace constant
+- *(client)* Support multi-module loading, fixed namespace, and BinomicError
+- *(plugin)* Support multi-module_name on BinomicPlugin and migrate exceptions
+
+### 🚜 Refactor
+
+- *(broker)* Migrate broker exceptions to BinomicError hierarchy
+- *(otel)* Replace RuntimeError with DependencyError
+
+### 📚 Documentation
+
+- Document multi-module loading, fixed namespace, and BinomicError
+
+### 🧪 Testing
+
+- *(integration)* Update pipelines for DEFAULT_NAMESPACE and harden catch()
 ## [0.3.3] - 2026-11-21
 
 ### 🚜 Refactor
@@ -7,11 +29,16 @@
 ### 📚 Documentation
 
 - Align guides and READMEs with the three-mode API
+- Update changelog
 
 ### 🧪 Testing
 
 - Align unit suites with the refactored public API
 - Drop the delay mode from the integration schedule pipeline
+
+### ⚙️ Miscellaneous Tasks
+
+- *(ci)* Upgrade to v0.3.3
 
 ### 💼 Other
 

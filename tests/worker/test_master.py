@@ -9,6 +9,7 @@ import anyio
 import pytest
 from pytest_mock import MockerFixture
 
+from binomic.base import UnsupportedError, ValidationError
 from binomic.worker import (
     Master,
     MasterPolicy,
@@ -86,7 +87,7 @@ class TestMaster:
 
         worker_cls.assert_called_once_with(
             broker_dsn="redis://localhost:6379/0",
-            module_name="app",
+            module_name=("app",),
             consumer="worker-0",
             policy=master._policy.worker_policy,
             presence=mocker.ANY,
@@ -97,6 +98,54 @@ class TestMaster:
         )
         fake_ctx.Process.return_value.start.assert_called_once_with()
         assert master._subprocesses["worker-0"] is fake_ctx.Process.return_value
+
+    def test_run_proc_forwards_normalized_multiple_module_names(
+        self,
+        make_master: Callable[..., Master],
+        fake_ctx: Any,
+        mocker: MockerFixture,
+    ) -> None:
+
+        master = make_master(module_name=["pkg_a", "pkg_b"])
+        worker_cls = mocker.patch("binomic.worker.master.Worker")
+        mocker.patch("binomic.worker.master.get_context", return_value=fake_ctx)
+
+        master._run_proc("worker-0")
+
+        assert master._module_name == ("pkg_a", "pkg_b")
+        worker_cls.assert_called_once_with(
+            broker_dsn="redis://localhost:6379/0",
+            module_name=("pkg_a", "pkg_b"),
+            consumer="worker-0",
+            policy=master._policy.worker_policy,
+            presence=mocker.ANY,
+        )
+
+    @pytest.mark.parametrize("bad_modules", ["", [], ["a", "a.b"], ["a", "a"]])
+    def test_rejects_invalid_module_names_on_init(
+        self,
+        make_master: Callable[..., Master],
+        bad_modules: str | list[str],
+    ) -> None:
+
+        with pytest.raises(ValidationError):
+            make_master(module_name=bad_modules)
+
+    def test_unsupported_start_method_raises_unsupported_error(
+        self,
+        make_master: Callable[..., Master],
+        mocker: MockerFixture,
+    ) -> None:
+
+        master = make_master()
+        cast_master: Any = master
+        cast_master._method = "fork"
+        mocker.patch("binomic.worker.master.Worker")
+
+        with pytest.raises(UnsupportedError, match="Unsupported start method") as excinfo:
+            master._run_proc("worker-0")
+
+        assert excinfo.value.extra == {"method": "fork"}
 
     def test_run_proc_wires_both_sides_to_one_cell(
         self,

@@ -1,15 +1,17 @@
 import os
 import socket
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from multiprocessing import get_context
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import anyio
 import structlog
 
+from binomic.base import UnsupportedError
 from binomic.otel import otel
 from binomic.otel.signatures import RESTART_REASON, WORKER_CONSUMER
+from binomic.task.discover import normalize_module_names
 
 from .presences import MasterPresence, SlavePresence
 from .worker import Worker
@@ -39,14 +41,14 @@ class Master:
     def __init__(
         self,
         broker_dsn: str,
-        module_name: str,
+        module_name: str | Sequence[str],
         policy: "MasterPolicy",
         method: Literal["spawn"] = "spawn",
         **broker_kwargs: Any,
     ) -> None:
 
         self._broker_dsn = broker_dsn
-        self._module_name = module_name
+        self._module_name: tuple[str, ...] = normalize_module_names(module_name)
         self._policy = policy
         self._method = method
         self._broker_kwargs = broker_kwargs
@@ -104,8 +106,9 @@ class Master:
                 process.start()
 
             case _:
-                raise ValueError(
+                raise UnsupportedError(
                     f"Unsupported start method: {self._method}",
+                    extra={"method": self._method},
                 )
 
         self._presence.watch(consumer, heartbeat)

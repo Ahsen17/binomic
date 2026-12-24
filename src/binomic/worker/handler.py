@@ -1,5 +1,6 @@
 import inspect
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import anyio
@@ -23,6 +24,7 @@ from binomic.task import (
     TaskScheduler,
     autodiscover,
 )
+from binomic.task.discover import normalize_module_names
 
 if TYPE_CHECKING:
     from binomic.broker import Broker, MessageEntry
@@ -47,13 +49,13 @@ class WorkerHandler:
 
     def __init__(
         self,
-        module_name: str,
+        module_name: str | Sequence[str],
         consumer: str,
         broker: "Broker",
         worker_policy: "WorkerPolicy",
     ) -> None:
 
-        self._module_name = module_name
+        self._module_name: tuple[str, ...] = normalize_module_names(module_name)
         self._broker = broker
         self._consumer = consumer
         self._scheduler = TaskScheduler()

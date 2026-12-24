@@ -1,4 +1,5 @@
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 import anyio
@@ -11,8 +12,10 @@ from binomic.broker import (
     BrokerTelemetryCapability,
     MessageEntry,
 )
+from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.otel import otel
 from binomic.otel.signatures import QUEUE_NAME, WORKER_CONSUMER
+from binomic.task.discover import normalize_module_names
 
 from .handler import WorkerHandler
 
@@ -48,7 +51,7 @@ class Worker:
     def __init__(
         self,
         broker_dsn: str,
-        module_name: str,
+        module_name: str | Sequence[str],
         consumer: str,
         policy: "WorkerPolicy",
         presence: "SlavePresence",
@@ -56,7 +59,7 @@ class Worker:
     ) -> None:
 
         self._broker_dsn = broker_dsn
-        self._module_name = module_name
+        self._module_name: tuple[str, ...] = normalize_module_names(module_name)
         self._consumer = consumer
         self._policy = policy
         self._presence = presence
@@ -75,7 +78,7 @@ class Worker:
             self._broker = BrokerFactory(
                 dsn=self._broker_dsn,
                 queues=self._policy.queues,
-                namespace=f"{self._module_name}",
+                namespace=DEFAULT_NAMESPACE,
                 **self._broker_config,
             ).create()
 

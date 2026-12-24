@@ -11,7 +11,7 @@ from .types import TaskSpec
 __all__ = ("autodiscover",)
 
 
-def _normalize_module_names(packages: str | Sequence[str]) -> tuple[str, ...]:
+def normalize_module_names(packages: str | Sequence[str]) -> tuple[str, ...]:
     """Normalize and validate one or more non-overlapping package names.
 
     Rejects empty inputs, non-string or blank items, duplicate package names,
@@ -101,7 +101,7 @@ def autodiscover(package: str | Sequence[str]) -> list["TaskSpec"]:
     returned, not registered.
     """
 
-    packages = _normalize_module_names(package)
+    packages = normalize_module_names(package)
     seen: set[int] = set()
     specs: list[TaskSpec] = []
 

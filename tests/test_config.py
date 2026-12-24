@@ -1,6 +1,6 @@
 import pytest
 
-from binomic.base import BaseStruct
+from binomic.base import BaseStruct, ValidationError
 from binomic.client.config import BinomicConfig
 
 
@@ -38,8 +38,10 @@ class TestBinomicConfig:
 
     def test_rejects_negative_capacity(self) -> None:
 
-        with pytest.raises(ValueError, match="capacity"):
+        with pytest.raises(ValidationError, match="capacity") as excinfo:
             BinomicConfig(queues=["default"], capacity=-1)
+
+        assert excinfo.value.extra == {"field": "capacity", "capacity": -1}
 
     def test_is_base_struct(self) -> None:
 
@@ -56,8 +58,10 @@ class TestBinomicConfig:
 
     def test_rejects_non_positive_dlq_retention(self) -> None:
 
-        with pytest.raises(ValueError, match="dlq_retention"):
+        with pytest.raises(ValidationError, match="dlq_retention") as excinfo:
             BinomicConfig(queues=["default"], dlq_retention=0)
 
-        with pytest.raises(ValueError, match="dlq_retention"):
+        assert excinfo.value.extra == {"field": "dlq_retention", "dlq_retention": 0}
+
+        with pytest.raises(ValidationError, match="dlq_retention"):
             BinomicConfig(queues=["default"], dlq_retention=-1.0)

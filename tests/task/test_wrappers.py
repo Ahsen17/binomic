@@ -2,6 +2,7 @@ from typing import Any
 
 import pytest
 
+from binomic.base import ValidationError
 from binomic.task import TaskSpec, task
 
 
@@ -42,14 +43,16 @@ class TestTaskDecorator:
 
         declare: Any = task
 
-        with pytest.raises(ValueError, match="Unsupported task mode"):
+        with pytest.raises(ValidationError, match="Unsupported task mode") as excinfo:
             declare("default", mode="delay")
+
+        assert excinfo.value.extra == {"field": "mode", "mode": "delay"}
 
     def test_cron_mode_requires_cron(self) -> None:
 
         declare: Any = task
 
-        with pytest.raises(ValueError, match="must be a valid cron expression"):
+        with pytest.raises(ValidationError, match="must be a valid cron expression"):
             declare("default", mode="cron")
 
     def test_cron_mode_accepts_cron(self) -> None:
@@ -64,7 +67,7 @@ class TestTaskDecorator:
 
         declare: Any = task
 
-        with pytest.raises(ValueError, match="must be a positive number"):
+        with pytest.raises(ValidationError, match="must be a positive number"):
             declare("default", mode="interval")
 
     def test_interval_mode_accepts_interval(self) -> None:
@@ -87,14 +90,14 @@ class TestTaskDecorator:
 
     def test_cron_mode_rejects_parameterized_fn(self) -> None:
 
-        with pytest.raises(ValueError, match="must not have any parameters"):
+        with pytest.raises(ValidationError, match="must not have any parameters"):
 
             @task("default", mode="cron", cron="* * * * *")
             def scheduled_twice(value: int) -> None: ...
 
     def test_interval_mode_rejects_parameterized_fn(self) -> None:
 
-        with pytest.raises(ValueError, match="must not have any parameters"):
+        with pytest.raises(ValidationError, match="must not have any parameters"):
 
             @task("default", mode="interval", interval=10.0)
             def heartbeat_twice(value: int) -> None: ...
@@ -121,5 +124,5 @@ class TestTaskDecorator:
 
         declare: Any = task
 
-        with pytest.raises(ValueError, match="must be callable"):
+        with pytest.raises(ValidationError, match="must be callable"):
             declare("default", mode="direct", on_dead=123)

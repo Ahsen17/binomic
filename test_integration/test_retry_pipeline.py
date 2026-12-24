@@ -11,6 +11,7 @@ import pytest
 from redis.asyncio import Redis as AsyncRedis
 
 from binomic.broker import Message
+from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.client import Binomic, BinomicConfig
 from test_integration import RETRY_QUEUE
 from test_integration.helpers import wait_until
@@ -62,7 +63,8 @@ class TestRetryPipeline:
             async def dropped() -> bool:
 
                 pending = await redis_client.xpending(
-                    f"test_integration:{RETRY_QUEUE}:stream", "test_integration"
+                    f"{DEFAULT_NAMESPACE}:{RETRY_QUEUE}:stream",
+                    DEFAULT_NAMESPACE,
                 )
 
                 return bool(pending["pending"] == 0)

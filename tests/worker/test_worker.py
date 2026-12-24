@@ -1,11 +1,15 @@
 import time
 from collections.abc import Callable
 from multiprocessing import get_context
+from pathlib import Path
 from typing import Any
 
 import anyio
+import pytest
 
+from binomic.base import ValidationError
 from binomic.broker import Message, RedisBroker
+from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.worker import Worker, WorkerPolicy
 from binomic.worker.presences import SlavePresence
 
@@ -18,9 +22,16 @@ class TestWorkerIdentity:
         worker = make_worker(module_name=SAMPLE_MODULE, consumer="test-worker")
 
         assert worker._consumer == "test-worker"
-        assert worker._module_name == SAMPLE_MODULE
+        assert worker._module_name == (SAMPLE_MODULE,)
         assert worker._broker is None
         assert worker._handler is None
+
+    def test_rejects_invalid_module_names(
+        self, make_worker: Callable[..., Worker]
+    ) -> None:
+
+        with pytest.raises(ValidationError):
+            make_worker(module_name=["a", "a.b"])
 
 
 class TestWorkerStart:
@@ -38,8 +49,46 @@ class TestWorkerStart:
 
             assert isinstance(worker._broker, RedisBroker)
             assert worker._broker._running
+            assert worker._broker._group == DEFAULT_NAMESPACE
             assert worker._handler is not None
             assert worker._terminate is not None
+        finally:
+            await worker.close()
+
+    async def test_autodiscovers_multiple_modules(
+        self,
+        fake_broker_backend: None,
+        make_worker: Callable[..., Worker],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+
+        for pkg_name, task_name in (
+            ("w_mod_a", "task_from_a"),
+            ("w_mod_b", "task_from_b"),
+        ):
+            pkg = tmp_path / pkg_name
+            pkg.mkdir()
+            (pkg / "__init__.py").touch()
+            (pkg / "tasks.py").write_text(
+                "from binomic.task import task\n\n\n"
+                '@task("default", mode="direct")\n'
+                f"def {task_name}() -> None: ...\n",
+                encoding="utf-8",
+            )
+
+        monkeypatch.syspath_prepend(tmp_path)
+
+        worker = make_worker(module_name=["w_mod_a", "w_mod_b"])
+        try:
+            await worker.start()
+
+            assert isinstance(worker._broker, RedisBroker)
+            assert worker._broker._group == DEFAULT_NAMESPACE
+            assert worker._handler is not None
+            assert "task_from_a" in worker._handler._registry
+            assert "task_from_b" in worker._handler._registry
+
         finally:
             await worker.close()
 

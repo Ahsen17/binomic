@@ -27,6 +27,8 @@ from collections.abc import Callable, Iterable, Mapping
 
 import structlog
 
+from binomic.base import DependencyError
+
 from .signatures import SCOPE_NAME
 
 _TRACE_KEYS: Final[tuple[str, ...]] = ("traceparent", "tracestate", "baggage")
@@ -49,10 +51,11 @@ class Telemetry:
     ) -> None:
 
         if not AVAILABLE:
-            raise RuntimeError(
+            raise DependencyError(
                 "Opentelemetry is not available, "
                 "`opentelemetry-api` dependency is missing. "
                 "Install `binomic[otel]` instead.",
+                extra={"package": "opentelemetry-api", "extra": "otel"},
             )
 
         self._scope = scope

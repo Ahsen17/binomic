@@ -43,7 +43,7 @@ def periodic() -> None: ...
 def poll() -> None: ...
 ```
 
-Validation happens immediately at declaration time, raising `ValueError` for
+Validation happens immediately at declaration time, raising `ValidationError` for
 anything invalid:
 
 - a missing required argument: the `cron` / `interval` modes each require their
@@ -52,10 +52,10 @@ anything invalid:
   mode **must take no arguments** — a periodic firing has no call arguments to
   pass (see the next section for why);
 - an unsupported mode: `mode` accepts only the three above; any other value
-  (including the old `"delay"`) raises `ValueError` at declaration time.
+  (including the old `"delay"`) raises `ValidationError` at declaration time.
 
 Interval values only have to be **positive**, and that is checked by the
-decorator at **declaration time** (`interval <= 0` raises `ValueError`).
+decorator at **declaration time** (`interval <= 0` raises `ValidationError`).
 `TaskScheduler` itself is a generic callable wrapper that knows nothing about
 task semantics, so it performs no such validation — see "Using the scheduler
 directly" below.
@@ -75,7 +75,7 @@ takes no timezone configuration, so `cron="0 9 * * *"` means **9 AM UTC**, not
 immediately, and the broker's `MessageEntry` is returned (stream entry id,
 queue, message and enqueue stamp). When an internal script failure makes the
 broker degrade, the result is `None` and `submit` passes it through. Calling
-`submit` on a `cron` or `interval` task raises `ValueError` — periodic tasks
+`submit` on a `cron` or `interval` task raises `ValidationError` — periodic tasks
 do not accept one-off submissions; their firings are registered automatically
 by the client at startup (see the next section). Which stream a message lands
 in is decided by the **queue in the task declaration**; `submit` does not take

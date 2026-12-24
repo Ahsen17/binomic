@@ -1,8 +1,10 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, ClassVar, cast
 
+from binomic.base import DependencyError, StateError
 from binomic.client import Binomic, BinomicFactory
+from binomic.task.discover import normalize_module_names
 
 if TYPE_CHECKING:
     from binomic.client import BinomicConfig
@@ -10,17 +12,20 @@ if TYPE_CHECKING:
 try:
     import litestar  # noqa: F401  # pyright: ignore[reportMissingImports, reportUnusedImport]
     from litestar.di import Provide  # pyright: ignore[reportMissingImports]
-    from litestar.plugins import InitPluginProtocol  # pyright: ignore[reportMissingImports]
+    from litestar.plugins import (  # pyright: ignore[reportMissingImports]
+        InitPluginProtocol,
+    )
 
     if TYPE_CHECKING:
         from litestar import Litestar  # pyright: ignore[reportMissingImports]
         from litestar.config.app import AppConfig  # pyright: ignore[reportMissingImports]
         from litestar.datastructures import State  # pyright: ignore[reportMissingImports]
 
-except ImportError:
-    raise ImportError(  # noqa: B904
-        "litestar is not installed. Please install it using pip install litestar."
-    )
+except ImportError as err:
+    raise DependencyError(
+        "litestar is not installed. Please install it using pip install litestar.",
+        extra={"package": "litestar"},
+    ) from err
 
 
 __all__ = ("BinomicPlugin",)
@@ -29,8 +34,8 @@ __all__ = ("BinomicPlugin",)
 class BinomicPlugin(InitPluginProtocol):
     """Wire a Binomic client into a Litestar application.
 
-    ``app_name`` doubles as the client's ``module_name``, so task discovery
-    and the Redis namespace follow it. The plugin registers a
+    ``module_name`` selects one or more packages for task discovery and
+    defaults to ``app_name`` when omitted. The plugin registers a
     ``BinomicFactory`` in ``app.state``, exposes a ``binomic`` dependency,
     and enters the client's async context from the application lifespan.
     """
@@ -42,9 +47,13 @@ class BinomicPlugin(InitPluginProtocol):
         app_name: str,
         broker_dsn: str,
         config: "BinomicConfig",
+        module_name: str | Sequence[str] | None = None,
     ) -> None:
 
         self._app_name = app_name
+        self._module_name: tuple[str, ...] = normalize_module_names(
+            app_name if module_name is None else module_name
+        )
         self._broker_dsn = broker_dsn
         self._config = config
 
@@ -65,9 +74,10 @@ class BinomicPlugin(InitPluginProtocol):
                 state.get(self._binomic_factory_state_key),
             )
         ) is None:
-            raise RuntimeError(
+            raise StateError(
                 "BinomicFactory is not provided. "
-                "Please ensure that the BinomicPlugin is properly configured."
+                "Please ensure that the BinomicPlugin is properly configured.",
+                extra={"state_key": self._binomic_factory_state_key},
             )
 
         return factory.create()
@@ -97,7 +107,7 @@ class BinomicPlugin(InitPluginProtocol):
         if self._binomic_factory_state_key not in state:
             need_setup[self._binomic_factory_state_key] = BinomicFactory(
                 broker_dsn=self._broker_dsn,
-                module_name=self._app_name,
+                module_name=self._module_name,
                 config=self._config,
             )
 

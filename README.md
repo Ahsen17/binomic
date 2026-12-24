@@ -107,9 +107,7 @@ async with binomic:
 broker 在 enqueue 时写入时间戳（不是 `Message` 上的字段），无需手工赋值。`submit`
 只支持 `direct` 模式并返回 broker 写入的 `MessageEntry`（内部失败降级时为
 `None`）：`cron` 与 `interval` 任务在客户端启动时自动注册，
-对其调用 `submit` 会抛 `ValueError`。Redis key 前缀与消费者组名（`namespace`）
-由客户端在内部按 `module_name` 派生，Worker 侧同样派生，两侧自动落在同一命名空间；
-它不是用户面参数。Worker 的调节旋钮同样是 `BinomicConfig` 字段：
+对其调用 `submit` 会抛 `ValidationError`（所有框架异常均派生自 `BinomicError`）。`module_name` 支持传入单个包名或互不重叠的多包名序列；Redis key 前缀与消费者组名（`namespace`）为内部固定常量（`"binomic"`），客户端与 Worker 自动共用同一命名空间，它不是用户面参数。Worker 的调节旋钮同样是 `BinomicConfig` 字段：
 `task_timeout` / `read_count` / `poll_interval` / `heartbeat_interval` /
 `reclaim_interval`，语义见[可靠性指南](docs/guide/reliability.md)；投递侧容量上限
 `capacity`（所有队列未确认总数的统一上限，默认 `None` 不限流）也是它的字段，见同一
@@ -135,7 +133,7 @@ app = Litestar(
 )
 ```
 
-处理器内通过 `binomic` 参数注入 `Binomic` 客户端。
+处理器内通过 `binomic` 参数注入 `Binomic` 客户端；`BinomicPlugin` 亦支持可选参数 `module_name`（默认回退使用 `app_name`）以加载多包任务。
 
 ## 架构
 

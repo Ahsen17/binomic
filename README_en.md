@@ -122,7 +122,8 @@ assignment. `submit` supports only the `direct` mode and returns the broker's
 `MessageEntry` (`None` when an internal failure degrades the enqueue): `cron`
 and `interval` tasks are registered automatically when the client starts, and
 calling `submit` on them raises
-`ValueError`. The worker tuning knobs are `BinomicConfig` fields too:
+`ValidationError` (all framework errors inherit from `BinomicError`). The
+worker tuning knobs are `BinomicConfig` fields too:
 `task_timeout` / `read_count` / `poll_interval` / `heartbeat_interval` /
 `reclaim_interval` — see the [reliability guide](docs/en/guide/reliability.md).
 The producer-side capacity limit `capacity` (one cap for every queue's
@@ -130,9 +131,10 @@ unacknowledged total, `None` unlimited by default) is one of its fields too;
 see the same guide. The telemetry switch `otel_enabled` and the subprocess
 hook `worker_init` are
 `BinomicConfig` fields too; see the
-[observability guide](docs/en/guide/observability.md). The Redis key prefix and consumer group name (`namespace`) are
-derived internally from `module_name` by both the client and the workers, so
-the two sides land on the same namespace automatically; it is not a
+[observability guide](docs/en/guide/observability.md). `module_name` accepts a
+single package name or a sequence of non-overlapping packages, while the Redis
+key prefix and consumer group name (`namespace`) use a fixed internal constant
+(`"binomic"`) shared automatically by both client and workers; it is not a
 user-facing parameter.
 
 ### 3. Integrate with Litestar
@@ -154,7 +156,8 @@ app = Litestar(
 ```
 
 Inside handlers, the `Binomic` client is injected through the `binomic`
-parameter.
+parameter; `BinomicPlugin` also accepts an optional `module_name` parameter
+(defaulting to `app_name`) to load tasks across multiple packages.
 
 ## Architecture
 

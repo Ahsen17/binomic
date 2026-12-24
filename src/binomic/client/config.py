@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from binomic.base import BaseStruct
+from binomic.base import BaseStruct, ValidationError
 
 __all__ = ("BinomicConfig",)
 
@@ -55,12 +55,14 @@ class BinomicConfig(BaseStruct):
     def __post_init__(self) -> None:
 
         if self.capacity is not None and self.capacity < 0:
-            raise ValueError(
+            raise ValidationError(
                 f"`capacity` must be None or a non-negative integer, got {self.capacity}",
+                extra={"field": "capacity", "capacity": self.capacity},
             )
 
         if self.dlq_retention is not None and self.dlq_retention <= 0:
-            raise ValueError(
+            raise ValidationError(
                 f"`dlq_retention` must be None or a positive number, "
                 f"got {self.dlq_retention}",
+                extra={"field": "dlq_retention", "dlq_retention": self.dlq_retention},
             )

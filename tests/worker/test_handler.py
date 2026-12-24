@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -16,6 +17,7 @@ from pytest_mock import MockerFixture
 
 from binomic.broker import Message, MessageEntry, RedisBroker
 from binomic.otel import telemetry
+from binomic.task import DuplicateTaskError
 from binomic.worker import WorkerHandler, WorkerPolicy
 
 STREAM_KEY = "binomic:default:stream"
@@ -689,3 +691,79 @@ class TestTelemetryGating:
         ]
 
         assert any(point.value >= 2 for point in points)
+
+
+class TestMultiModuleDiscovery:
+    async def test_registers_tasks_from_multiple_packages(
+        self,
+        make_broker: Callable[..., RedisBroker],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+
+        for pkg_name, fn_name in (("h_pkg_a", "job_a"), ("h_pkg_b", "job_b")):
+            pkg = tmp_path / pkg_name
+            pkg.mkdir()
+            (pkg / "__init__.py").touch()
+            (pkg / "tasks.py").write_text(
+                "from binomic.task import task\n\n\n"
+                '@task("default", mode="direct")\n'
+                f"def {fn_name}() -> None: ...\n",
+                encoding="utf-8",
+            )
+
+        monkeypatch.syspath_prepend(tmp_path)
+
+        broker = make_broker(["default"])
+        await broker.start()
+
+        try:
+            handler = WorkerHandler(
+                module_name=["h_pkg_a", "h_pkg_b"],
+                consumer="test-worker",
+                broker=broker,
+                worker_policy=WorkerPolicy(queues=["default"], concurrency=1),
+            )
+
+            assert handler._module_name == ("h_pkg_a", "h_pkg_b")
+            assert "job_a" in handler._registry
+            assert "job_b" in handler._registry
+            handler.close()
+
+        finally:
+            await broker.close()
+
+    async def test_duplicate_task_names_across_packages_raise(
+        self,
+        make_broker: Callable[..., RedisBroker],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+
+        for pkg_name in ("h_dup_a", "h_dup_b"):
+            pkg = tmp_path / pkg_name
+            pkg.mkdir()
+            (pkg / "__init__.py").touch()
+            (pkg / "tasks.py").write_text(
+                "from binomic.task import task\n\n\n"
+                '@task("default", mode="direct")\n'
+                "def colliding() -> None: ...\n",
+                encoding="utf-8",
+            )
+
+        monkeypatch.syspath_prepend(tmp_path)
+
+        broker = make_broker(["default"])
+        await broker.start()
+
+        try:
+            with pytest.raises(DuplicateTaskError):
+                WorkerHandler(
+                    module_name=["h_dup_a", "h_dup_b"],
+                    consumer="test-worker",
+                    broker=broker,
+                    worker_policy=WorkerPolicy(queues=["default"], concurrency=1),
+                )
+
+        finally:
+            await broker.close()

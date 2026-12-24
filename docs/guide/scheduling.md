@@ -38,16 +38,16 @@ def periodic() -> None: ...
 def poll() -> None: ...
 ```
 
-声明期会立刻校验，不合法直接抛 `ValueError`：
+声明期会立刻校验，不合法直接抛 `ValidationError`：
 
 - 缺必需参数：`cron` / `interval` 模式各自要求对应的参数；
 - 周期任务带参数：`cron` 与 `interval` 模式的函数**不能有参数** —— 周期触发时没有调用
   参数可传（原因见下节）；
 - 不支持的模式：`mode` 只接受上述三种，其他值（包括旧版的 `"delay"`）在声明期直接
-  抛 `ValueError`。
+  抛 `ValidationError`。
 
 `interval` 的取值只要求是**正数**，这条在**声明期**由装饰器校验（`interval <= 0`
-直接抛 `ValueError`）。`TaskScheduler` 本身是通用的可调用对象封装、不感知任务
+直接抛 `ValidationError`）。`TaskScheduler` 本身是通用的可调用对象封装、不感知任务
 语义，因此不做这类校验，见下文「直接使用调度器」。
 
 ```{note}
@@ -61,7 +61,7 @@ def poll() -> None: ...
 `Binomic.submit` 把一条 `Message` 交给客户端处理，但**只支持 `direct` 模式**：
 它立即把消息写入任务声明的队列，并返回 broker 写入的 `MessageEntry`（含 stream
 条目 id、队列、消息与投递时间戳）。内部脚本失败时 broker 降级返回 `None`，`submit`
-原样透传。对 `cron` 或 `interval` 任务调用 `submit` 会抛 `ValueError` —— 周期任务
+原样透传。对 `cron` 或 `interval` 任务调用 `submit` 会抛 `ValidationError` —— 周期任务
 不接受单次提交，它们的触发由客户端在启动时自动注册（见下节）。消息进哪条 Stream
 由**任务声明里的队列**决定，`submit` 不接受调用方指定队列。
 

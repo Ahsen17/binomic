@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING, Any
 
+from binomic.base import UnsupportedError
+
 from .redis import RedisBroker
 
 if TYPE_CHECKING:
@@ -31,10 +33,12 @@ class BrokerFactory:
         """Build the broker selected by the DSN scheme.
 
         ``redis``/``rediss`` return a ``RedisBroker``; ``amqp`` is recognized
-        but not implemented; any other scheme raises ``ValueError``.
+        but not implemented; any other scheme raises ``UnsupportedError``.
         """
 
-        match self._dsn.split(":")[0]:
+        scheme = self._dsn.split(":")[0]
+
+        match scheme:
             case "redis" | "rediss":
                 return RedisBroker(
                     dsn=self._dsn,
@@ -45,7 +49,13 @@ class BrokerFactory:
                 )
 
             case "amqp":
-                raise NotImplementedError("AMQP is not supported yet.")
+                raise UnsupportedError(
+                    "AMQP is not supported yet.",
+                    extra={"scheme": scheme},
+                )
 
             case _:
-                raise ValueError("Unsupported broker type.")
+                raise UnsupportedError(
+                    "Unsupported broker type.",
+                    extra={"scheme": scheme},
+                )

@@ -42,9 +42,9 @@ above), which is how you refer to a task when submitting it.
 
 Functions in the two periodic modes, `cron` and `interval`, **take no
 arguments** — a periodic firing has no call arguments to pass, so declaring
-one raises `ValueError` outright. See
-[Task modes and scheduling](scheduling.md) for the full description of all
-three modes.
+one raises `ValidationError` outright (all framework errors inherit from
+`BinomicError`). See [Task modes and scheduling](scheduling.md) for the full
+description of all three modes.
 
 ## Start and submit
 
@@ -83,6 +83,16 @@ async with binomic:
   arguments (the example above calls `example` with `index=1`). Which stream a
   message lands in is decided by the **queue in the task declaration** — a
   message neither needs nor can specify a queue;
+- `module_name` accepts either a single package name (`"myapp"`) or a sequence
+  of non-overlapping packages (such as `["myapp", "shared_tasks"]` or
+  `["svc.billing", "svc.orders"]`) so one client and worker fleet loads tasks
+  across multiple packages. Empty inputs, duplicates, and parent/child overlaps
+  (e.g., `["a", "a.b"]`) are rejected with `ValidationError`, and duplicate
+  task names across packages raise `DuplicateTaskError`;
+- the Redis key prefix and consumer group name (`namespace`) use a fixed
+  internal constant (`"binomic"`) rather than a user-facing parameter, so the
+  client and workers share one namespace automatically (use separate Redis
+  databases for independent Binomic deployments);
 - `enqueued_at` needs no manual assignment: the client-side broker stamps it
   -- not onto the `Message` itself -- at the moment of **actual delivery**,
   which is also why periodic tasks see the current time on every

@@ -31,6 +31,7 @@ class TaskRegistry:
         if spec.name in self._specs:
             raise DuplicateTaskError(
                 f"Task [{spec.name}] already registered",
+                extra={"task": spec.name},
             )
 
         self._specs[spec.name] = spec
@@ -44,6 +45,7 @@ class TaskRegistry:
         if name not in self._specs:
             raise TaskNotFoundError(
                 f"Task [{name}] not found",
+                extra={"task": name},
             )
 
         return self._specs[name]

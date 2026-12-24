@@ -7,6 +7,7 @@ import pytest
 from redis.asyncio import Redis as AsyncRedis
 
 from binomic.broker import Message
+from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.client import Binomic, BinomicConfig
 from test_integration import E2E_QUEUE
 from test_integration.helpers import wait_until
@@ -51,7 +52,8 @@ class TestEndToEndPipeline:
             async def acked() -> bool:
 
                 pending = await redis_client.xpending(
-                    f"test_integration:{E2E_QUEUE}:stream", "test_integration"
+                    f"{DEFAULT_NAMESPACE}:{E2E_QUEUE}:stream",
+                    DEFAULT_NAMESPACE,
                 )
 
                 return bool(pending["pending"] == 0)

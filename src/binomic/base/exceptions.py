@@ -148,6 +148,12 @@ class BinomicError(Exception):
     ) -> _ErrorCatcher:
         """Create a context manager / decorator translating matching exceptions."""
 
+        if cls.__init__ is not BinomicError.__init__:
+            raise UnsupportedError(
+                f"{cls.__name__} defines a custom initializer and does not support catch()",
+                extra={"error_class": cls.__name__},
+            )
+
         return _ErrorCatcher(cls, on=on, message=message, extra=extra)
 
 

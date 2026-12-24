@@ -10,15 +10,16 @@ from uuid import uuid4
 import pytest
 from redis.asyncio import Redis as AsyncRedis
 
+from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.client import Binomic, BinomicConfig
 from test_integration.helpers import wait_until
 from test_integration.schedule import SCHEDULE_QUEUE
 from test_integration.schedule.tasks import DSN_ENV, KEY_ENV
 
 TIMEOUT: float = 30.0
-# The client and the workers both derive the namespace from module_name.
-STREAM_KEY: str = f"test_integration.schedule:{SCHEDULE_QUEUE}:stream"
-GROUP: str = "test_integration.schedule"
+# Both client and workers share the internal fixed namespace constant.
+STREAM_KEY: str = f"{DEFAULT_NAMESPACE}:{SCHEDULE_QUEUE}:stream"
+GROUP: str = DEFAULT_NAMESPACE
 
 
 def make_client(broker_dsn: str) -> Binomic:

@@ -88,6 +88,7 @@ class TestWorkerStart:
             assert worker._handler is not None
             assert "task_from_a" in worker._handler._registry
             assert "task_from_b" in worker._handler._registry
+
         finally:
             await worker.close()
 

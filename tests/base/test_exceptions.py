@@ -164,3 +164,10 @@ class TestBinomicError:
         assert exc_info.value.message == "bad state"
         assert isinstance(exc_info.value.__cause__, RuntimeError)
         assert exc_info.value.extra == {"cause": "RuntimeError"}
+
+    def test_catch_rejects_custom_initializer_subclass(self) -> None:
+
+        with pytest.raises(UnsupportedError, match="custom initializer") as excinfo:
+            QueueCapacityError.catch()
+
+        assert excinfo.value.extra == {"error_class": "QueueCapacityError"}

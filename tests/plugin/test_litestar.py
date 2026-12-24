@@ -1,6 +1,6 @@
 import importlib
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
@@ -12,6 +12,17 @@ from binomic.base import (
     ValidationError,
 )
 from binomic.client import BinomicConfig, BinomicFactory
+
+
+@pytest.fixture(autouse=True)
+def _reset_plugin_module() -> Iterator[None]:
+
+    sys.modules.pop("binomic.plugin.litestar", None)
+    try:
+        yield
+
+    finally:
+        sys.modules.pop("binomic.plugin.litestar", None)
 
 
 class _FakeProvide:
@@ -164,6 +175,7 @@ class TestBinomicPlugin:
 
         class FakeFactory(BinomicFactory):
             def __init__(self) -> None:
+
                 pass
 
             def create(self) -> Any:

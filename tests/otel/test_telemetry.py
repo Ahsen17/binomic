@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from opentelemetry import baggage, context, trace
 
+from binomic.base import DependencyError
 from binomic.otel import telemetry
 
 
@@ -29,8 +30,10 @@ class TestAvailability:
 
         monkeypatch.setattr(telemetry, "AVAILABLE", False)
 
-        with pytest.raises(RuntimeError, match=r"binomic\[otel\]"):
+        with pytest.raises(DependencyError, match=r"binomic\[otel\]") as excinfo:
             telemetry.Telemetry()
+
+        assert excinfo.value.extra == {"package": "opentelemetry-api", "extra": "otel"}
 
 
 class TestPropagation:

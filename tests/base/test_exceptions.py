@@ -10,7 +10,7 @@ from binomic.base import (
     ValidationError,
 )
 from binomic.broker import DeadLetterEntryNotFoundError, QueueCapacityError
-from binomic.task import DuplicateTaskError, TaskNotFoundError
+from binomic.task import DuplicateTaskError, TaskDiscoveryError, TaskNotFoundError
 
 
 class TestBinomicError:
@@ -27,6 +27,7 @@ class TestBinomicError:
             StateError,
             DependencyError,
             DuplicateTaskError,
+            TaskDiscoveryError,
             TaskNotFoundError,
             QueueCapacityError,
             DeadLetterEntryNotFoundError,

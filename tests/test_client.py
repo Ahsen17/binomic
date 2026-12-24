@@ -14,7 +14,7 @@ from pytest_mock import MockerFixture
 from binomic.broker import Broker, Message, QueueCapacityError, RedisBroker
 from binomic.client import Binomic, BinomicConfig, BinomicFactory, DeadLetters
 from binomic.otel.signatures import MESSAGING_DESTINATION_NAME, TASK_NAME
-from binomic.task import TaskNotFoundError
+from binomic.task import TaskDiscoveryError, TaskNotFoundError
 
 APP_SOURCE = """\
 from binomic.task import task
@@ -90,7 +90,7 @@ class TestConstruction:
         self, make_client: Callable[..., Binomic]
     ) -> None:
 
-        with pytest.raises(ValueError, match="not found"):
+        with pytest.raises(TaskDiscoveryError, match="not found"):
             make_client(module_name="no_such_pkg_xyz")
 
 

@@ -2,6 +2,8 @@ import inspect
 from collections.abc import Callable
 from typing import Literal, cast, overload
 
+from binomic.base import ValidationError
+
 from .types import OnDeadHook, TaskSpec
 
 __all__ = ("task",)
@@ -54,8 +56,9 @@ def task[**P, T](
     """
 
     if on_dead is not None and not callable(cast("object", on_dead)):
-        raise ValueError(
+        raise ValidationError(
             "`on_dead` must be callable",
+            extra={"field": "on_dead"},
         )
 
     match str(mode):
@@ -64,27 +67,32 @@ def task[**P, T](
 
         case "cron":
             if cron is None:
-                raise ValueError(
+                raise ValidationError(
                     "`cron` must be a valid cron expression",
+                    extra={"field": "cron", "mode": "cron"},
                 )
 
         case "interval":
             if interval is None or interval <= 0:
-                raise ValueError(
+                raise ValidationError(
                     "`interval` must be a positive number",
+                    extra={"field": "interval", "interval": interval, "mode": "interval"},
                 )
 
         case _:
-            raise ValueError(
+            raise ValidationError(
                 f"Unsupported task mode `{mode}`; expected direct, cron or interval",
+                extra={"field": "mode", "mode": mode},
             )
 
     def decorator(fn: Callable[P, T]) -> TaskSpec[P, T]:
+
         if mode in ("cron", "interval"):
             sig = inspect.signature(fn)
             if len(sig.parameters.values()) > 0:
-                raise ValueError(
+                raise ValidationError(
                     "Cron/Interval tasks must not have any parameters",
+                    extra={"task": fn.__name__, "mode": mode},
                 )
 
         return TaskSpec(

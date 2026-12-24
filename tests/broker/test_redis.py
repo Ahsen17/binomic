@@ -9,6 +9,7 @@ from typing import Any, cast
 import pytest
 from pytest_mock import MockerFixture
 
+from binomic.base import StateError, ValidationError
 from binomic.broker import (
     DeadLetterEntryNotFoundError,
     Message,
@@ -528,8 +529,10 @@ class TestReclaim:
 class TestInvokeScript:
     async def test_unknown_script_raises(self, broker: RedisBroker) -> None:
 
-        with pytest.raises(KeyError, match="Script 'ghost' not found"):
+        with pytest.raises(StateError, match="Script 'ghost' not found") as excinfo:
             await broker._invoke_script("ghost", keys=[], args=[])
+
+        assert excinfo.value.extra == {"script": "ghost"}
 
     async def test_ok_envelope_unwraps_the_result(
         self, broker: RedisBroker, mocker: MockerFixture
@@ -563,6 +566,8 @@ class TestInvokeScript:
 
         assert excinfo.value.current == 3
         assert excinfo.value.capacity == 3
+        assert excinfo.value.to_dict()["code"] == "QUEUE_CAPACITY_REACHED"
+        assert excinfo.value.extra == {"current": 3, "capacity": 3}
 
     async def test_error_envelope_degrades_and_logs(
         self,
@@ -593,13 +598,15 @@ class TestCapacity:
 
     def test_rejects_negative_capacity_at_construction(self) -> None:
 
-        with pytest.raises(ValueError, match="capacity"):
+        with pytest.raises(ValidationError, match="capacity") as excinfo:
             RedisBroker(
                 dsn="redis://localhost:6379/0",
                 queues=["default"],
                 namespace="binomic",
                 capacity=-1,
             )
+
+        assert excinfo.value.extra == {"capacity": -1}
 
     async def test_unlimited_by_default(
         self, broker: RedisBroker, make_message: Callable[..., Message]
@@ -972,10 +979,10 @@ class TestDlqList:
 
     async def test_rejects_out_of_range_limit(self, broker: RedisBroker) -> None:
 
-        with pytest.raises(ValueError, match="limit"):
+        with pytest.raises(ValidationError, match="limit"):
             await broker.dlq_list("default", limit=0)
 
-        with pytest.raises(ValueError, match="limit"):
+        with pytest.raises(ValidationError, match="limit"):
             await broker.dlq_list("default", limit=201)
 
     async def test_skips_entries_without_hash_record(
@@ -1024,8 +1031,11 @@ class TestDlqReplay:
         self, broker: RedisBroker
     ) -> None:
 
-        with pytest.raises(DeadLetterEntryNotFoundError, match="999-0"):
+        with pytest.raises(DeadLetterEntryNotFoundError, match="999-0") as excinfo:
             await broker.dlq_replay("default", "999-0")
+
+        assert excinfo.value.to_dict()["code"] == "DEAD_LETTER_ENTRY_NOT_FOUND"
+        assert excinfo.value.extra == {"queue": "default", "entry_id": "999-0"}
 
     async def test_full_queue_raises_capacity_error(
         self,
@@ -1091,8 +1101,10 @@ class TestDlqPrune:
 
     async def test_rejects_non_positive_retention(self, broker: RedisBroker) -> None:
 
-        with pytest.raises(ValueError, match="retention"):
+        with pytest.raises(ValidationError, match="retention") as excinfo:
             await broker.dlq_prune("default", retention=0.0)
+
+        assert excinfo.value.extra == {"retention": 0.0}
 
     async def test_batch_caps_a_single_invocation(
         self,

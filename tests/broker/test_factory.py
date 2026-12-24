@@ -1,5 +1,6 @@
 import pytest
 
+from binomic.base import UnsupportedError
 from binomic.broker import BrokerFactory, RedisBroker
 
 
@@ -40,18 +41,22 @@ class TestBrokerFactory:
 
     def test_amqp_is_not_implemented(self) -> None:
 
-        with pytest.raises(NotImplementedError, match="AMQP"):
+        with pytest.raises(UnsupportedError, match="AMQP") as excinfo:
             BrokerFactory(
                 dsn="amqp://localhost",
                 queues=["default"],
                 namespace="binomic",
             ).create()
 
+        assert excinfo.value.extra == {"scheme": "amqp"}
+
     def test_unknown_scheme_is_rejected(self) -> None:
 
-        with pytest.raises(ValueError, match="Unsupported broker type"):
+        with pytest.raises(UnsupportedError, match="Unsupported broker type") as excinfo:
             BrokerFactory(
                 dsn="kafka://localhost",
                 queues=["default"],
                 namespace="binomic",
             ).create()
+
+        assert excinfo.value.extra == {"scheme": "kafka"}

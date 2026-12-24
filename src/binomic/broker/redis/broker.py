@@ -7,6 +7,7 @@ import structlog
 from redis.asyncio import BlockingConnectionPool, Redis
 from redis.exceptions import ResponseError
 
+from binomic.base import StateError, ValidationError
 from binomic.broker.exceptions import (
     DeadLetterEntryNotFoundError,
     QueueCapacityError,
@@ -86,8 +87,9 @@ class RedisBroker(
     ) -> None:
 
         if capacity is not None and capacity < 0:
-            raise ValueError(
-                f"`capacity` must be None or a non-negative integer, got {capacity}"
+            raise ValidationError(
+                f"`capacity` must be None or a non-negative integer, got {capacity}",
+                extra={"capacity": capacity},
             )
 
         self._dsn = dsn
@@ -175,7 +177,10 @@ class RedisBroker(
     ) -> Any | None:
 
         if script not in self._scripts:
-            raise KeyError(f"Script '{script}' not found.")
+            raise StateError(
+                f"Script '{script}' not found.",
+                extra={"script": script},
+            )
 
         resp = ScriptResponse.from_json(
             await self._scripts[script](
@@ -427,8 +432,9 @@ class RedisBroker(
     ) -> tuple[list["DeadLetterEntry"], str | None]:
 
         if not 1 <= limit <= _DLQ_LIST_LIMIT_MAX:
-            raise ValueError(
-                f"`limit` must be within [1, {_DLQ_LIST_LIMIT_MAX}], got {limit}"
+            raise ValidationError(
+                f"`limit` must be within [1, {_DLQ_LIST_LIMIT_MAX}], got {limit}",
+                extra={"limit": limit, "max_limit": _DLQ_LIST_LIMIT_MAX},
             )
 
         client = self._ensure_client()
@@ -509,7 +515,10 @@ class RedisBroker(
         """
 
         if retention <= 0:
-            raise ValueError(f"`retention` must be positive, got {retention}")
+            raise ValidationError(
+                f"`retention` must be positive, got {retention}",
+                extra={"retention": retention},
+            )
 
         cutoff_ms = int(time.time() * 1000 - retention * 1000)
 

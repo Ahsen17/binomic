@@ -77,7 +77,7 @@ retry 与 reclaim 的重入前后深度不变（同脚本内先加新、后删�
 
 实现了 `BrokerDeadLetterCapability` 的 broker（内置 `RedisBroker` 即是）提供检查、重放
 与清理方法。client 不直接暴露这些方法：`await client.dead_letters(queue)` 完成
-broker 解析与能力探测（broker 不支持该能力时抛 `NotImplementedError`），返回
+broker 解析与能力探测（broker 不支持该能力时抛 `UnsupportedError`），返回
 绑定该队列的 **`DeadLetters` 操作句柄**，检查、重放与按需清理经句柄进行；
 worker 的周期清理（见「保留策略」）是自动默认，句柄的 `prune` 是同一维护原语
 的显式触发口径：

@@ -34,11 +34,12 @@ config = BinomicConfig(
 
 未安装 extra 时，模块级 `binomic.otel.otel` 为 `None`，启用 `otel_enabled` 的
 `Binomic` / `Master` / `Worker` 会跳过全部遥测调用，不做任何 OTel 发射（日志照常）。
-直接构造 `Telemetry()` 会抛出带安装提示的 `RuntimeError`，便于显式校验依赖。
+直接构造 `Telemetry()` 会抛出带安装提示的 `DependencyError`，便于显式校验依赖。
 
 ### Litestar
 
-`BinomicPlugin` 的第三个参数是完整的 `BinomicConfig`，可观测性配置随它传入即可：
+`BinomicPlugin` 的第三个参数是完整的 `BinomicConfig`，可观测性配置随它传入即可
+（若需从多个包加载任务，还可传可选参数 `module_name`，未传时默认使用 `app_name`）：
 
 ```python
 from binomic.client import BinomicConfig

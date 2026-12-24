@@ -38,13 +38,14 @@ switch and always flows as configured.
 Without the extra installed, the module-level `binomic.otel.otel` is `None`:
 a `Binomic` / `Master` / `Worker` with `otel_enabled` set skips every telemetry
 call and emits nothing (logging still flows). Constructing `Telemetry()`
-directly raises an instructive `RuntimeError`, which makes the missing
+directly raises an instructive `DependencyError`, which makes the missing
 dependency explicit.
 
 ### Litestar
 
 `BinomicPlugin`'s third argument is a complete `BinomicConfig`, so observability
-settings travel with it:
+settings travel with it (pass optional `module_name` to load tasks from
+multiple packages; defaults to `app_name` when omitted):
 
 ```python
 from binomic.client import BinomicConfig

@@ -100,7 +100,7 @@ preserved whole: inspectable and replayable.
 A broker implementing `BrokerDeadLetterCapability` (the built-in `RedisBroker` does)
 exposes inspection, replay and pruning methods. The client does not mirror
 them directly: `await client.dead_letters(queue)` resolves the broker and
-probes the capability (raising `NotImplementedError` when the broker lacks
+probes the capability (raising `UnsupportedError` when the broker lacks
 it), returning a **`DeadLetters` operations handle** bound to that queue —
 inspection, replay and on-demand pruning go through the handle. The worker's
 periodic sweep (see "Retention") is the automatic default; the handle's

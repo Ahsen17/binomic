@@ -40,7 +40,7 @@ def poll() -> None: ...
 指定要执行的任务。
 
 `cron` 与 `interval` 两种周期模式的函数**不能带参数** —— 周期触发时没有调用参数可传，
-声明时会直接抛 `ValueError`。三种模式的完整说明见[任务模式与调度](scheduling.md)。
+声明时会直接抛 `ValidationError`（所有框架异常均派生自 `BinomicError`）。三种模式的完整说明见[任务模式与调度](scheduling.md)。
 
 ## 启动并投递
 
@@ -73,8 +73,13 @@ async with binomic:
 - `Message` 的 `task` 是任务名，`args` / `kwargs` 承载调用参数（上例会以 `index=1`
   调用 `example`）。消息进到哪条 Stream 由**任务声明里的队列**决定，消息上不需要
   也不能指定队列；
-- Redis key 前缀与消费者组名（`namespace`）由客户端与 Worker 各自按 `module_name`
-  在内部派生，不是用户面参数：同一 `module_name` 的客户端与 Worker 自动共用命名空间；
+- `module_name` 支持传入单个包名（如 `"myapp"`）或多个互不重叠的包名序列（如
+  `["myapp", "shared_tasks"]` 或 `["svc.billing", "svc.orders"]`），由同一个客户端与
+  Worker 池统一发现并调度所有包内的任务；不允许传入空值、重复包名或父子重叠包
+  （如 `["a", "a.b"]`），跨包存在同名任务会抛出 `DuplicateTaskError`；
+- Redis key 前缀与消费者组名（`namespace`）为内部固定常量（`"binomic"`），不是用户面
+  参数，客户端与 Worker 自动共用同一命名空间（多个相互独立的 Binomic 实例请使用
+  不同的 Redis database 或实例）；
 - `enqueued_at` 无需手工赋值：它在**实际投递时**由客户端进程内的 broker 在
   enqueue 时写入时间戳（不是 `Message` 上的字段），周期任务也因此每次投递都拿到
   当前时间；

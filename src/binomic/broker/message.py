@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping
-from typing import Any, Self
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from msgspec import field
@@ -11,6 +11,7 @@ __all__ = (
     "DeadLetterEntry",
     "Message",
     "MessageEntry",
+    "Outcome",
 )
 
 
@@ -66,3 +67,20 @@ class DeadLetterEntry(MessageEntry):
             enqueued_at=entry.enqueued_at,
             dead_at=float(entry.id.split("-")[0]) / 1000,
         )
+
+
+class Outcome(BaseStruct, kw_only=True):
+    """Terminal result envelope persisted by a worker for a ``result=True`` task.
+
+    ``id`` matches ``Message.id`` (UUIDv7) so outcomes survive ``retry`` and
+    ``reclaim`` stream re-encodes. ``status`` is ``ok`` with the decoded
+    ``value``, ``dead`` with ``reason``/``error`` when moved to the DLQ, or
+    ``error`` when return-value JSON encoding failed after execution.
+    """
+
+    id: UUID
+    status: Literal["ok", "dead", "error"]
+    value: Any | None = None
+    reason: str | None = None
+    error: str | None = None
+    at: float

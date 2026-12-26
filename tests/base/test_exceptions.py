@@ -10,8 +10,11 @@ from binomic.base import (
     ValidationError,
 )
 from binomic.broker import (
+    BrokerError,
     DeadLetterEntryNotFoundError,
+    OutcomeError,
     QueueCapacityError,
+    WaitTimeoutError,
 )
 from binomic.task import (
     DuplicateTaskError,
@@ -38,6 +41,9 @@ class TestBinomicError:
             TaskNotFoundError,
             QueueCapacityError,
             DeadLetterEntryNotFoundError,
+            BrokerError,
+            OutcomeError,
+            WaitTimeoutError,
         ],
     )
     def test_domain_errors_share_the_base(self, error: type[BinomicError]) -> None:

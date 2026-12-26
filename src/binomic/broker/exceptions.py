@@ -3,9 +3,83 @@ from typing import ClassVar
 from binomic.base import BinomicError
 
 __all__ = (
+    "BrokerError",
     "DeadLetterEntryNotFoundError",
+    "OutcomeError",
     "QueueCapacityError",
+    "WaitTimeoutError",
 )
+
+
+class BrokerError(BinomicError):
+    """Exception raised when a broker operation fails or degrades unexpectedly."""
+
+    code: ClassVar[str] = "BROKER_ERROR"
+    default_message: ClassVar[str] = "Broker operation failed."
+
+
+class OutcomeError(BinomicError):
+    """Exception representing a terminal ``dead`` or ``error`` task outcome."""
+
+    code: ClassVar[str] = "OUTCOME_ERROR"
+    default_message: ClassVar[str] = "Task execution failed."
+
+    def __init__(
+        self,
+        queue: str,
+        message_id: str,
+        status: str,
+        reason: str | None = None,
+        error: str | None = None,
+    ) -> None:
+
+        self.queue = queue
+        self.message_id = message_id
+        self.status = status
+        self.reason = reason
+        self.error = error
+
+        detail = f"queue={queue}, message_id={message_id}, status={status}"
+
+        if reason is not None:
+            detail = f"{detail}, reason={reason}"
+
+        if error is not None:
+            detail = f"{detail}, error={error}"
+
+        super().__init__(
+            f"Task outcome error ({detail})",
+            extra={
+                "queue": queue,
+                "message_id": message_id,
+                "status": status,
+                "reason": reason,
+                "error": error,
+            },
+        )
+
+
+class WaitTimeoutError(BinomicError):
+    """Exception raised when waiting for a task result exceeds its timeout."""
+
+    code: ClassVar[str] = "WAIT_TIMEOUT"
+    default_message: ClassVar[str] = "Timed out waiting for task result."
+
+    def __init__(self, queue: str, message_id: str, timeout: float) -> None:
+
+        self.queue = queue
+        self.message_id = message_id
+        self.timeout = timeout
+
+        super().__init__(
+            "Timed out waiting for task result "
+            f"(queue={queue}, message_id={message_id}, timeout={timeout})",
+            extra={
+                "queue": queue,
+                "message_id": message_id,
+                "timeout": timeout,
+            },
+        )
 
 
 class QueueCapacityError(BinomicError):

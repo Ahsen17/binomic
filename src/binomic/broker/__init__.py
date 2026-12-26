@@ -1,6 +1,12 @@
-from .exceptions import DeadLetterEntryNotFoundError, QueueCapacityError
+from .exceptions import (
+    BrokerError,
+    DeadLetterEntryNotFoundError,
+    OutcomeError,
+    QueueCapacityError,
+    WaitTimeoutError,
+)
 from .factory import BrokerFactory
-from .message import DeadLetterEntry, Message, MessageEntry
+from .message import DeadLetterEntry, Message, MessageEntry, Outcome
 from .protocols import (
     Broker,
     BrokerDeadLetterCapability,
@@ -12,6 +18,7 @@ from .redis import RedisBroker
 __all__ = (
     "Broker",
     "BrokerDeadLetterCapability",
+    "BrokerError",
     "BrokerFactory",
     "BrokerLifecycleCapability",
     "BrokerTelemetryCapability",
@@ -19,6 +26,9 @@ __all__ = (
     "DeadLetterEntryNotFoundError",
     "Message",
     "MessageEntry",
+    "Outcome",
+    "OutcomeError",
     "QueueCapacityError",
     "RedisBroker",
+    "WaitTimeoutError",
 )

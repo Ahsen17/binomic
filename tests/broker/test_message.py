@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from uuid import UUID
 
-from binomic.broker import DeadLetterEntry, Message, MessageEntry
+from binomic.broker import DeadLetterEntry, Message, MessageEntry, Outcome
 
 
 class TestMessageDefaults:
@@ -132,3 +132,43 @@ class TestDeadLetterEntry:
         assert record.message is entry.message
         assert record.enqueued_at == 1_760_000_000.5
         assert record.dead_at == 1_700_000_000.123
+
+
+class TestOutcome:
+    def test_round_trip_ok_with_none_and_structured_values(self) -> None:
+
+        msg = Message(task="noop")
+        ok_none = Outcome(id=msg.id, status="ok", value=None, at=1_760_000_000.25)
+        ok_val = Outcome(
+            id=msg.id,
+            status="ok",
+            value={"sum": 3, "items": [1, 2]},
+            at=1_760_000_000.5,
+        )
+
+        restored_none = Outcome.from_json(ok_none.to_json())
+        restored_val = Outcome.from_json(ok_val.to_json())
+
+        assert restored_none == ok_none
+        assert restored_none.value is None
+        assert restored_val == ok_val
+
+    def test_round_trip_dead_and_error_states(self) -> None:
+
+        msg = Message(task="noop")
+        dead = Outcome(
+            id=msg.id,
+            status="dead",
+            reason="max_attempts",
+            error="ValueError: bad",
+            at=1_760_000_001.0,
+        )
+        err = Outcome(
+            id=msg.id,
+            status="error",
+            error="TypeError: unserializable",
+            at=1_760_000_002.0,
+        )
+
+        assert Outcome.from_json(dead.to_json()) == dead
+        assert Outcome.from_json(err.to_json()) == err

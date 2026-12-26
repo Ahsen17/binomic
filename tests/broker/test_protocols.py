@@ -1,6 +1,7 @@
 from binomic.broker import (
     Broker,
     BrokerLifecycleCapability,
+    BrokerResultCapability,
     BrokerTelemetryCapability,
     RedisBroker,
 )
@@ -34,6 +35,7 @@ class TestProtocols:
         assert isinstance(DuckBroker(), BrokerLifecycleCapability)
         assert isinstance(DuckBroker(), Broker)
         assert not isinstance(DuckBroker(), BrokerTelemetryCapability)
+        assert not isinstance(DuckBroker(), BrokerResultCapability)
         assert not isinstance(object(), BrokerLifecycleCapability)
 
     def test_redis_broker_satisfies_both(self) -> None:
@@ -47,3 +49,4 @@ class TestProtocols:
         assert isinstance(broker, Broker)
         assert isinstance(broker, BrokerLifecycleCapability)
         assert isinstance(broker, BrokerTelemetryCapability)
+        assert isinstance(broker, BrokerResultCapability)

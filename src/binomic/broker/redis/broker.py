@@ -1,7 +1,9 @@
+import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final, cast
 
+import anyio
 import msgspec
 import structlog
 from redis.asyncio import BlockingConnectionPool, Redis
@@ -11,16 +13,19 @@ from binomic.base import StateError, ValidationError
 from binomic.broker.exceptions import (
     DeadLetterEntryNotFoundError,
     QueueCapacityError,
+    WaitTimeoutError,
 )
 from binomic.broker.message import (
     DeadLetterEntry,
     Message,
     MessageEntry,
+    Outcome,
 )
 from binomic.broker.protocols import (
     Broker,
     BrokerDeadLetterCapability,
     BrokerLifecycleCapability,
+    BrokerResultCapability,
     BrokerTelemetryCapability,
 )
 
@@ -34,6 +39,7 @@ from .scripts import (
     _ENQUEUE,
     _OBSERVE,
     _RECLAIM,
+    _RESULT_SAVE,
     _RETRY,
 )
 
@@ -55,6 +61,7 @@ SCRIPTS: Final[dict[str, str]] = {
     "observe": _OBSERVE,
     "context": _CONTEXT,
     "dlq_prune": _DLQ_PRUNE,
+    "result_save": _RESULT_SAVE,
 }
 
 _DLQ_LIST_LIMIT_MAX: Final[int] = 200
@@ -68,6 +75,7 @@ class RedisBroker(
     BrokerLifecycleCapability,
     BrokerTelemetryCapability,
     BrokerDeadLetterCapability,
+    BrokerResultCapability,
 ):
     """Redis Streams broker backed by atomic Lua scripts.
 
@@ -247,6 +255,14 @@ class RedisBroker(
     def get_dlq_hash_key(self, queue: str) -> str:
 
         return f"{self._group}:{queue}:dlq:hash"
+
+    def get_result_key(self, queue: str, message_id: str) -> str:
+
+        return f"{self._group}:{queue}:result:{message_id}"
+
+    def get_result_notify_key(self, queue: str, message_id: str) -> str:
+
+        return f"{self._group}:{queue}:result:notify:{message_id}"
 
     async def initialize(self) -> None:
 
@@ -533,3 +549,142 @@ class RedisBroker(
         )
 
         return 0 if resp is None else cast("int", resp)
+
+    async def result_save(
+        self,
+        queue: str,
+        outcome: "Outcome",
+        ttl: float | None = None,
+    ) -> bool:
+
+        if ttl is not None and ttl <= 0:
+            raise ValidationError(
+                f"`ttl` must be positive, got {ttl}",
+                extra={"ttl": ttl},
+            )
+
+        ttl_ms = "" if ttl is None else str(max(1, math.ceil(ttl * 1000)))
+
+        resp = await self._invoke_script(
+            script="result_save",
+            keys=[],
+            args=[
+                self._group,
+                queue,
+                str(outcome.id),
+                outcome.to_json(),
+                ttl_ms,
+            ],
+        )
+
+        return resp is not None
+
+    async def result_read(
+        self,
+        queue: str,
+        message_id: str,
+    ) -> "Outcome | None":
+
+        raw = await self._ensure_client().get(
+            self.get_result_key(queue, message_id),
+        )
+
+        if raw is None:
+            return None
+
+        return Outcome.from_json(cast("str", raw))
+
+    async def result_wait(
+        self,
+        queue: str,
+        message_id: str,
+        timeout: float | None = None,
+    ) -> "Outcome":
+
+        if timeout is not None and timeout <= 0:
+            raise ValidationError(
+                f"`timeout` must be positive, got {timeout}",
+                extra={"timeout": timeout},
+            )
+
+        if (outcome := await self.result_read(queue, message_id)) is not None:
+            return outcome
+
+        client = self._ensure_client()
+        channel = self.get_result_notify_key(queue, message_id)
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        try:
+            with anyio.fail_after(timeout):
+                async with client.pubsub() as pubsub:
+                    await pubsub.subscribe(channel)
+
+                    if (outcome := await self.result_read(queue, message_id)) is not None:
+                        return outcome
+
+                    while True:
+                        slice_timeout = 1.0
+
+                        if deadline is not None:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+
+                            slice_timeout = min(1.0, remaining)
+
+                        await pubsub.get_message(
+                            ignore_subscribe_messages=True,
+                            timeout=slice_timeout,
+                        )
+
+                        if (
+                            outcome := await self.result_read(queue, message_id)
+                        ) is not None:
+                            return outcome
+
+        except TimeoutError as err:
+            raise WaitTimeoutError(
+                queue=queue,
+                message_id=message_id,
+                timeout=0.0 if timeout is None else timeout,
+            ) from err
+
+        raise WaitTimeoutError(
+            queue=queue,
+            message_id=message_id,
+            timeout=0.0 if timeout is None else timeout,
+        )
+
+    async def result_delete(
+        self,
+        queue: str,
+        message_id: str,
+    ) -> bool:
+
+        deleted = await self._ensure_client().delete(
+            self.get_result_key(queue, message_id),
+        )
+
+        return bool(deleted)
+
+    async def result_clear(self, queue: str) -> int:
+
+        client = self._ensure_client()
+        pattern = f"{self._group}:{queue}:result:*"
+        cursor = 0
+        deleted = 0
+
+        while True:
+            cursor, keys = await client.scan(
+                cursor=cursor,
+                match=pattern,
+                count=1000,
+            )
+
+            if keys:
+                deleted += int(await client.delete(*keys))
+
+            if cursor == 0:
+                break
+
+        return deleted

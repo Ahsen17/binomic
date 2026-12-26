@@ -44,6 +44,14 @@ end
 local function context_key(namespace, queue)
     return namespace .. ":" .. queue .. ":context"
 end
+
+local function result_key(namespace, queue, message_id)
+    return namespace .. ":" .. queue .. ":result:" .. message_id
+end
+
+local function result_notify_key(namespace, queue, message_id)
+    return namespace .. ":" .. queue .. ":result:notify:" .. message_id
+end
 """
 
 _COMMON = _REPLY_ABOUT + _KEYS_GEN
@@ -550,4 +558,34 @@ for _, entry in ipairs(entries) do
 end
 
 return reply_ok(pruned)
+"""
+
+_RESULT_SAVE = f"""\
+{_COMMON}
+
+local namespace = ARGV[1]
+local queue = ARGV[2]
+local message_id = ARGV[3]
+local outcome_json = ARGV[4]
+local ttl_ms = ARGV[5]
+
+if not message_id or message_id == "" then
+    return reply_error("Invalid `message_id` value")
+end
+
+local rk = result_key(namespace, queue, message_id)
+if ttl_ms and ttl_ms ~= "" then
+    local ms = tonumber(ttl_ms)
+    if not ms or ms < 1 then
+        return reply_error("Invalid `ttl_ms` value")
+    end
+
+    redis.call("SET", rk, outcome_json, "PX", tostring(ms))
+else
+    redis.call("SET", rk, outcome_json)
+end
+
+redis.call("PUBLISH", result_notify_key(namespace, queue, message_id), "1")
+
+return reply_ok(1)
 """

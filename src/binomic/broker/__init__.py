@@ -11,6 +11,7 @@ from .protocols import (
     Broker,
     BrokerDeadLetterCapability,
     BrokerLifecycleCapability,
+    BrokerResultCapability,
     BrokerTelemetryCapability,
 )
 from .redis import RedisBroker
@@ -21,6 +22,7 @@ __all__ = (
     "BrokerError",
     "BrokerFactory",
     "BrokerLifecycleCapability",
+    "BrokerResultCapability",
     "BrokerTelemetryCapability",
     "DeadLetterEntry",
     "DeadLetterEntryNotFoundError",

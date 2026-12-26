@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any, cast
 
+import anyio
 import pytest
 from pytest_mock import MockerFixture
 
@@ -14,8 +15,10 @@ from binomic.broker import (
     DeadLetterEntryNotFoundError,
     Message,
     MessageEntry,
+    Outcome,
     QueueCapacityError,
     RedisBroker,
+    WaitTimeoutError,
 )
 from binomic.broker.redis.broker import SCRIPTS
 from binomic.broker.redis.schemas import ScriptResponse
@@ -51,6 +54,7 @@ class TestScripts:
             "observe",
             "context",
             "dlq_prune",
+            "result_save",
         }
 
     def test_scripts_embed_the_shared_preamble_once(self) -> None:
@@ -1125,3 +1129,168 @@ class TestDlqPrune:
         assert await broker.dlq_prune("default", retention=10.0) == 2
         assert await broker.dlq_depth("default") == 1
         assert await broker.dlq_prune("default", retention=10.0) == 1
+
+
+class TestResults:
+    async def test_save_and_read_round_trip(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        msg = make_message()
+        outcome = Outcome(id=msg.id, status="ok", value=None, at=1_760_000_000.5)
+
+        assert await broker.result_read("default", str(msg.id)) is None
+        assert await broker.result_save("default", outcome, ttl=60.0) is True
+
+        restored = await broker.result_read("default", str(msg.id))
+        assert restored == outcome
+        assert restored is not None
+        assert restored.value is None
+
+    async def test_save_sub_millisecond_ttl_clamps_to_one_ms(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        msg = make_message()
+        outcome = Outcome(id=msg.id, status="ok", value=42, at=1_760_000_000.5)
+
+        assert await broker.result_save("default", outcome, ttl=0.0001) is True
+
+    async def test_save_rejects_non_positive_ttl(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        outcome = Outcome(id=make_message().id, status="ok", value=1, at=1.0)
+
+        with pytest.raises(ValidationError, match="ttl"):
+            await broker.result_save("default", outcome, ttl=0.0)
+
+    async def test_save_failure_returns_false(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+        mocker: MockerFixture,
+    ) -> None:
+
+        mocker.patch.object(broker, "_invoke_script", return_value=None)
+        outcome = Outcome(id=make_message().id, status="ok", value=1, at=1.0)
+
+        assert await broker.result_save("default", outcome, ttl=10.0) is False
+
+    async def test_wait_fast_path_when_already_saved(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        msg = make_message()
+        outcome = Outcome(id=msg.id, status="ok", value="done", at=1.0)
+        await broker.result_save("default", outcome, ttl=60.0)
+
+        assert await broker.result_wait("default", str(msg.id), timeout=1.0) == outcome
+
+    async def test_wait_wakes_concurrent_waiters_on_save(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        msg = make_message()
+        outcome = Outcome(id=msg.id, status="dead", reason="timeout", at=2.0)
+        results: list[Outcome] = []
+
+        async def waiter() -> None:
+            results.append(await broker.result_wait("default", str(msg.id), timeout=None))
+
+        async def publisher() -> None:
+            await anyio.sleep(0.05)
+            await broker.result_save("default", outcome, ttl=60.0)
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(waiter)
+            tg.start_soon(waiter)
+            tg.start_soon(publisher)
+
+        assert results == [outcome, outcome]
+
+    async def test_wait_times_out_with_wait_timeout_error(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        msg = make_message()
+
+        with pytest.raises(WaitTimeoutError) as excinfo:
+            await broker.result_wait("default", str(msg.id), timeout=0.05)
+
+        assert excinfo.value.queue == "default"
+        assert excinfo.value.message_id == str(msg.id)
+        assert excinfo.value.timeout == 0.05
+
+    async def test_wait_rejects_non_positive_timeout(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        with pytest.raises(ValidationError, match="timeout"):
+            await broker.result_wait("default", str(make_message().id), timeout=0.0)
+
+    async def test_wait_propagates_cancellation(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        msg = make_message()
+        cancelled = False
+
+        async def waiter() -> None:
+            nonlocal cancelled
+            try:
+                await broker.result_wait("default", str(msg.id), timeout=10.0)
+            except anyio.get_cancelled_exc_class():
+                cancelled = True
+                raise
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(waiter)
+            await anyio.sleep(0.05)
+            tg.cancel_scope.cancel()
+
+        assert cancelled is True
+
+    async def test_delete_and_clear_are_queue_scoped(
+        self,
+        broker: RedisBroker,
+        make_message: Callable[..., Message],
+    ) -> None:
+
+        m1 = make_message()
+        m2 = make_message()
+        other = make_message()
+
+        await broker.result_save(
+            "default", Outcome(id=m1.id, status="ok", value=1, at=1.0)
+        )
+        await broker.result_save(
+            "default", Outcome(id=m2.id, status="ok", value=2, at=1.0)
+        )
+        await broker.result_save(
+            "other", Outcome(id=other.id, status="ok", value=3, at=1.0)
+        )
+
+        assert await broker.result_delete("default", str(m1.id)) is True
+        assert await broker.result_delete("default", str(m1.id)) is False
+        assert await broker.result_read("default", str(m1.id)) is None
+
+        assert await broker.result_clear("default") == 1
+        assert await broker.result_read("default", str(m2.id)) is None
+        assert await broker.result_read("other", str(other.id)) is not None

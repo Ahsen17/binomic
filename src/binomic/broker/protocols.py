@@ -1,12 +1,16 @@
 from collections.abc import Mapping
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from .message import DeadLetterEntry, Message, MessageEntry
+
+if TYPE_CHECKING:
+    from .message import Outcome
 
 __all__ = (
     "Broker",
     "BrokerDeadLetterCapability",
     "BrokerLifecycleCapability",
+    "BrokerResultCapability",
     "BrokerTelemetryCapability",
 )
 
@@ -149,5 +153,58 @@ class BrokerDeadLetterCapability(Protocol):
         per call. ``retention`` must be positive. Returns the number of records
         deleted; script failures degrade to ``0``.
         """
+
+        ...
+
+
+@runtime_checkable
+class BrokerResultCapability(Protocol):
+    """Optional task-result storage and wakeup surface a broker may implement.
+
+    Kept out of ``Broker`` so custom brokers remain valid without it; the
+    worker degrades (logs and skips persistence) when absent, while
+    ``Binomic.results`` returns ``Err(UnsupportedError)``.
+    """
+
+    async def result_save(
+        self,
+        queue: str,
+        outcome: "Outcome",
+        ttl: float | None = None,
+    ) -> bool:
+        """Persist ``outcome`` for its message id with optional ``ttl`` seconds."""
+
+        ...
+
+    async def result_read(
+        self,
+        queue: str,
+        message_id: str,
+    ) -> "Outcome | None":
+        """Return the stored ``Outcome`` for ``message_id``, or ``None``."""
+
+        ...
+
+    async def result_wait(
+        self,
+        queue: str,
+        message_id: str,
+        timeout: float | None = None,
+    ) -> "Outcome":
+        """Wait until ``Outcome`` for ``message_id`` is stored or ``timeout`` elapses."""
+
+        ...
+
+    async def result_delete(
+        self,
+        queue: str,
+        message_id: str,
+    ) -> bool:
+        """Delete a stored result record by ``message_id``; return whether deleted."""
+
+        ...
+
+    async def result_clear(self, queue: str) -> int:
+        """Delete all stored result records for ``queue`` and return the count."""
 
         ...

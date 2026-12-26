@@ -14,6 +14,7 @@ def task[**P, T](
     queue: str,
     *,
     mode: Literal["direct"] = "direct",
+    result: bool = False,
     on_dead: OnDeadHook | None = None,
 ) -> Callable[[Callable[P, T]], TaskSpec[P, T]]: ...
 
@@ -24,6 +25,7 @@ def task[**P, T](
     *,
     mode: Literal["cron"],
     cron: str,
+    result: Literal[False] = False,
     on_dead: OnDeadHook | None = None,
 ) -> Callable[[Callable[P, T]], TaskSpec[P, T]]: ...
 
@@ -34,6 +36,7 @@ def task[**P, T](
     *,
     mode: Literal["interval"],
     interval: float,
+    result: Literal[False] = False,
     on_dead: OnDeadHook | None = None,
 ) -> Callable[[Callable[P, T]], TaskSpec[P, T]]: ...
 
@@ -44,15 +47,18 @@ def task[**P, T](
     mode: Literal["direct", "cron", "interval"] = "direct",
     cron: str | None = None,
     interval: float | None = None,
+    result: bool = False,
     on_dead: OnDeadHook | None = None,
 ) -> Callable[[Callable[P, T]], TaskSpec[P, T]]:
     """Declare a task in ``queue`` and return its ``TaskSpec``.
 
     ``direct`` tasks are submitted by name and execute as soon as a worker
-    picks the message. ``cron`` and ``interval`` tasks are periodic: the
+    picks the message; setting ``result=True`` persists their return value
+    for later retrieval. ``cron`` and ``interval`` tasks are periodic: the
     client registers them when its async context starts, so they take no
-    arguments and reject ``submit``. ``on_dead`` is an optional notification
-    hook, called once after the message enters the DLQ.
+    arguments, forbid ``result=True``, and reject ``submit``. ``on_dead`` is
+    an optional notification hook, called once after the message enters the
+    DLQ.
     """
 
     if on_dead is not None and not callable(cast("object", on_dead)):
@@ -88,6 +94,12 @@ def task[**P, T](
     def decorator(fn: Callable[P, T]) -> TaskSpec[P, T]:
 
         if mode in ("cron", "interval"):
+            if result:
+                raise ValidationError(
+                    "`result` is only supported for direct tasks",
+                    extra={"task": fn.__name__, "mode": mode, "field": "result"},
+                )
+
             sig = inspect.signature(fn)
             if len(sig.parameters.values()) > 0:
                 raise ValidationError(
@@ -102,6 +114,7 @@ def task[**P, T](
             mode=mode,
             cron=cron,
             interval=interval,
+            result=result,
             on_dead_hook=on_dead,
         )
 

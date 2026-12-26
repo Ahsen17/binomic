@@ -30,7 +30,8 @@ hook are logged and ignored.
 class TaskSpec[**P, T](BaseStruct):
     """A declared task: its name, queue, callable and scheduling mode.
 
-    ``direct`` tasks run on submission; ``cron`` and ``interval`` tasks run
+    ``direct`` tasks run on submission and may opt into ``result=True`` to
+    persist their return value; ``cron`` and ``interval`` tasks run
     periodically and take no arguments. The queue belongs to the declaration,
     not to the message.
     """
@@ -43,6 +44,7 @@ class TaskSpec[**P, T](BaseStruct):
     cron: str | None = None
     interval: float | None = None
 
+    result: bool = False
     on_dead_hook: OnDeadHook | None = None
 
     async def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T:

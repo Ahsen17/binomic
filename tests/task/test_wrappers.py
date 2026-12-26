@@ -126,3 +126,47 @@ class TestTaskDecorator:
 
         with pytest.raises(ValidationError, match="must be callable"):
             declare("default", mode="direct", on_dead=123)
+
+    def test_result_defaults_to_false_and_accepts_true_for_direct(self) -> None:
+
+        @task("default")
+        def plain() -> int:
+            return 1
+
+        @task("default", result=True)
+        def tracked(x: int) -> int:
+            return x + 1
+
+        @task("default", result=True)
+        async def tracked_async(x: int) -> int:
+            return x + 2
+
+        assert plain.result is False
+        assert tracked.result is True
+        assert tracked_async.result is True
+
+    @pytest.mark.parametrize(
+        ("mode", "extra_kwargs"),
+        [
+            ("cron", {"cron": "* * * * *"}),
+            ("interval", {"interval": 5.0}),
+        ],
+    )
+    def test_periodic_modes_reject_result_true(
+        self,
+        mode: str,
+        extra_kwargs: dict[str, Any],
+    ) -> None:
+
+        declare: Any = task
+
+        def periodic() -> None: ...
+
+        with pytest.raises(ValidationError, match="only supported for direct") as excinfo:
+            declare("default", mode=mode, result=True, **extra_kwargs)(periodic)
+
+        assert excinfo.value.extra == {
+            "task": "periodic",
+            "mode": mode,
+            "field": "result",
+        }

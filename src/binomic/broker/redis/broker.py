@@ -195,10 +195,13 @@ class RedisBroker(
             )
 
         resp = ScriptResponse.from_json(
-            await self._scripts[script](
-                client=self._ensure_client(),
-                keys=keys,
-                args=args,
+            cast(
+                "str",
+                await self._scripts[script](
+                    client=self._ensure_client(),
+                    keys=keys,
+                    args=args,
+                ),
             )
         )
 

@@ -2,7 +2,7 @@ default_language_version:
   python: "3"
 repos:
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.4.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
@@ -21,7 +21,7 @@ repos:
       - id: unasyncd
         additional_dependencies: ["ruff"]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: "v0.17.3"
+    rev: "v0.17.8"
     hooks:
       - id: ruff
         args: ["--fix"]
@@ -29,6 +29,6 @@ repos:
       - id: ruff-format
         types_or: [python, pyi]
   - repo: https://github.com/sphinx-contrib/sphinx-lint
-    rev: "v1.0.2"
+    rev: "v1.1.0"
     hooks:
       - id: sphinx-lint

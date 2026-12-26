@@ -10,6 +10,7 @@ import pytest
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 from pytest_mock import MockerFixture
+from result import Err, Ok
 
 from binomic.base import (
     ConfigurationError,
@@ -18,7 +19,10 @@ from binomic.base import (
 )
 from binomic.broker import (
     Broker,
+    BrokerError,
+    DeadLetterEntryNotFoundError,
     Message,
+    MessageEntry,
     QueueCapacityError,
     RedisBroker,
 )
@@ -28,6 +32,7 @@ from binomic.client import (
     BinomicConfig,
     BinomicFactory,
     DeadLetters,
+    Results,
 )
 from binomic.otel.signatures import (
     MESSAGING_DESTINATION_NAME,
@@ -212,7 +217,7 @@ class TestSubmit:
         await client.start()
 
         message = make_message(task="alpha")
-        entry = await client.submit(message)
+        res = await client.submit(message)
 
         broker = client._broker
         assert isinstance(broker, RedisBroker)
@@ -222,7 +227,8 @@ class TestSubmit:
         assert entries is not None
         assert len(entries) == 1
 
-        assert entry is not None
+        assert isinstance(res, Ok)
+        entry = res.ok_value
         assert entry.id == entries[0][0]
         assert entry.queue == "default"
         assert entry.message.id == message.id
@@ -230,7 +236,7 @@ class TestSubmit:
 
         await client.close()
 
-    async def test_unknown_task_raises(
+    async def test_unknown_task_returns_err(
         self,
         make_client: Callable[..., Binomic],
         make_message: Callable[..., Message],
@@ -239,8 +245,10 @@ class TestSubmit:
         client = make_client()
         await client.start()
 
-        with pytest.raises(TaskNotFoundError):
-            await client.submit(make_message(task="ghost"))
+        res = await client.submit(make_message(task="ghost"))
+
+        assert isinstance(res, Err)
+        assert isinstance(res.err_value, TaskNotFoundError)
 
         await client.close()
 
@@ -253,10 +261,37 @@ class TestSubmit:
         client = make_client()
         await client.start()
 
-        with pytest.raises(ValidationError, match="only supports") as excinfo:
-            await client.submit(make_message(task="cronned"))
+        res = await client.submit(make_message(task="cronned"))
 
-        assert excinfo.value.extra == {"task": "cronned", "mode": "cron"}
+        assert isinstance(res, Err)
+        assert isinstance(res.err_value, ValidationError)
+        assert res.err_value.extra == {"task": "cronned", "mode": "cron"}
+
+        await client.close()
+
+    async def test_enqueue_degradation_returns_err_without_counting(
+        self,
+        make_client: Callable[..., Binomic],
+        make_message: Callable[..., Message],
+        mocker: MockerFixture,
+        otel_sdk: Any,
+    ) -> None:
+
+        client = make_client(
+            config=BinomicConfig(
+                queues=["default", "scheduledq", "cronq"],
+                otel_enabled=True,
+            )
+        )
+        await client.start()
+        mocker.patch.object(client, "_enqueue", return_value=None)
+        spy = mocker.spy(client._submissions, "add")
+
+        res = await client.submit(make_message(task="alpha"))
+
+        assert isinstance(res, Err)
+        assert isinstance(res.err_value, BrokerError)
+        spy.assert_not_called()
 
         await client.close()
 
@@ -317,6 +352,7 @@ class TestContext:
                 heartbeat_interval=1.5,
                 reclaim_interval=45.0,
                 dlq_retention=60.0,
+                result_ttl=120.0,
             )
         )
 
@@ -331,6 +367,7 @@ class TestContext:
         assert policy.heartbeat_interval == 1.5
         assert policy.reclaim_interval == 45.0
         assert policy.dlq_retention == 60.0
+        assert policy.result_ttl == 120.0
 
     async def test_registers_cron_and_interval_jobs(
         self,
@@ -584,13 +621,15 @@ class TestCapacityRejection:
         )
         await client.start()
 
-        await client.submit(make_message(task="alpha"))
+        first = await client.submit(make_message(task="alpha"))
+        assert isinstance(first, Ok)
 
-        with pytest.raises(QueueCapacityError) as excinfo:
-            await client.submit(make_message(task="alpha"))
+        rejected = await client.submit(make_message(task="alpha"))
 
-        assert excinfo.value.current == 1
-        assert excinfo.value.capacity == 1
+        assert isinstance(rejected, Err)
+        assert isinstance(rejected.err_value, QueueCapacityError)
+        assert rejected.err_value.current == 1
+        assert rejected.err_value.capacity == 1
 
         points = _rejection_points(metric_reader)
         assert sum(int(point.value) for point in points) >= 1
@@ -755,9 +794,16 @@ class TestBrokerCapability:
 
                 self.calls: list[tuple[str, Message]] = []
 
-            async def enqueue(self, queue: str, message: Message) -> None:
+            async def enqueue(self, queue: str, message: Message) -> MessageEntry:
 
                 self.calls.append((queue, message))
+
+                return MessageEntry(
+                    id="1-0",
+                    queue=queue,
+                    message=message,
+                    enqueued_at=1.0,
+                )
 
         client = make_client(
             config=BinomicConfig(
@@ -771,9 +817,10 @@ class TestBrokerCapability:
         message = make_message(task="alpha")
 
         with trace.get_tracer("test").start_as_current_span("parent"):
-            await client.submit(message)
+            res = await client.submit(message)
 
         # No context kwarg reached the broker, and the message was delivered.
+        assert isinstance(res, Ok)
         assert legacy.calls == [("default", message)]
 
 
@@ -781,6 +828,7 @@ class TestDeadLetters:
     async def test_handle_delegates_to_a_capable_broker(
         self,
         make_client: Callable[..., Binomic],
+        make_message: Callable[..., Message],
     ) -> None:
         """``dead_letters`` resolves the broker once, hands it to a
         ``DeadLetters`` handle, and the handle's methods are thin
@@ -788,10 +836,19 @@ class TestDeadLetters:
         `dlq_prune` because the structural probe requires the full
         capability; the handle's `prune` reaches it on demand."""
 
+        replayed_entry = MessageEntry(
+            id="2-0",
+            queue="q",
+            message=make_message(task="alpha"),
+            enqueued_at=2.0,
+        )
+
         class CapableBroker:
             def __init__(self) -> None:
 
                 self.calls: list[tuple[str, tuple[Any, ...]]] = []
+                self.replay_result: MessageEntry | None = replayed_entry
+                self.replay_error: BaseException | None = None
 
             async def dlq_depth(self, queue: str) -> int:
 
@@ -812,9 +869,14 @@ class TestDeadLetters:
 
                 self.calls.append(("dlq_read", (queue, entry_id)))
 
-            async def dlq_replay(self, queue: str, entry_id: str) -> None:
+            async def dlq_replay(self, queue: str, entry_id: str) -> MessageEntry | None:
 
                 self.calls.append(("dlq_replay", (queue, entry_id)))
+
+                if self.replay_error is not None:
+                    raise self.replay_error
+
+                return self.replay_result
 
             async def dlq_prune(self, queue: str, retention: float) -> int:
 
@@ -825,15 +887,27 @@ class TestDeadLetters:
         broker = CapableBroker()
         client._broker = cast("Broker", broker)
 
-        dead_letters = await client.dead_letters("q")
+        handle_res = await client.dead_letters("q")
 
+        assert isinstance(handle_res, Ok)
+        dead_letters = handle_res.ok_value
         assert isinstance(dead_letters, DeadLetters)
 
-        assert await dead_letters.depth() == 7
-        assert await dead_letters.list(limit=10, cursor="5-1") == ([], None)
-        assert await dead_letters.read("5-1") is None
-        assert await dead_letters.replay("5-1") is None
-        assert await dead_letters.prune(60.0) == 3
+        assert await dead_letters.depth() == Ok(7)
+        assert await dead_letters.list(limit=10, cursor="5-1") == Ok(([], None))
+        assert await dead_letters.read("5-1") == Ok(None)
+        assert await dead_letters.replay("5-1") == Ok(replayed_entry)
+        assert await dead_letters.prune(60.0) == Ok(3)
+
+        broker.replay_result = None
+        degraded = await dead_letters.replay("5-1")
+        assert isinstance(degraded, Err)
+        assert isinstance(degraded.err_value, BrokerError)
+
+        broker.replay_error = DeadLetterEntryNotFoundError("q", "missing")
+        missing = await dead_letters.replay("missing")
+        assert isinstance(missing, Err)
+        assert isinstance(missing.err_value, DeadLetterEntryNotFoundError)
 
         # The queue is bound at creation; the handle never re-consults the
         # client, and the client itself carries no dlq_* shortcuts.
@@ -843,6 +917,8 @@ class TestDeadLetters:
             ("dlq_read", ("q", "5-1")),
             ("dlq_replay", ("q", "5-1")),
             ("dlq_prune", ("q", 60.0)),
+            ("dlq_replay", ("q", "5-1")),
+            ("dlq_replay", ("q", "missing")),
         ]
         assert not any(
             hasattr(client, name)
@@ -857,5 +933,45 @@ class TestDeadLetters:
         client = make_client()
         client._broker = cast("Broker", object())
 
-        with pytest.raises(UnsupportedError, match="BrokerDeadLetterCapability"):
-            await client.dead_letters("default")
+        res = await client.dead_letters("default")
+
+        assert isinstance(res, Err)
+        assert isinstance(res.err_value, UnsupportedError)
+        assert "BrokerDeadLetterCapability" in str(res.err_value)
+
+
+class TestResultsHandle:
+    async def test_resolves_results_handle_with_task_timeout(
+        self,
+        make_client: Callable[..., Binomic],
+    ) -> None:
+
+        client = make_client(
+            config=BinomicConfig(
+                queues=["default", "scheduledq", "cronq"],
+                task_timeout=33.0,
+            )
+        )
+
+        res = await client.results("default")
+
+        assert isinstance(res, Ok)
+        handle = res.ok_value
+        assert isinstance(handle, Results)
+        assert handle._default_timeout == 33.0
+
+        await client.close()
+
+    async def test_refuses_a_broker_without_result_capability(
+        self,
+        make_client: Callable[..., Binomic],
+    ) -> None:
+
+        client = make_client()
+        client._broker = cast("Broker", object())
+
+        res = await client.results("default")
+
+        assert isinstance(res, Err)
+        assert isinstance(res.err_value, UnsupportedError)
+        assert "BrokerResultCapability" in str(res.err_value)

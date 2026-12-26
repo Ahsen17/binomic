@@ -1,10 +1,11 @@
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Final
 
 from result import Err, Ok
 
 from binomic.base import BinomicError, ValidationError
-from binomic.broker import BrokerError, OutcomeError
+from binomic.broker import OutcomeError
+
+from .guard import guard
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -68,25 +69,6 @@ class Results:
             error=outcome.error,
         )
 
-    async def _guard[R](
-        self,
-        op: Callable[[], Awaitable[R]],
-        *,
-        message: str,
-        extra: dict[str, Any],
-    ) -> "Result[R, BinomicError]":
-
-        try:
-            with BrokerError.catch(
-                Exception,
-                message=message,
-                extra=extra,
-            ):
-                return Ok(await op())
-
-        except BinomicError as err:
-            return Err(err)
-
     async def read(
         self,
         message_id: "UUID | str",
@@ -99,7 +81,7 @@ class Results:
         except ValidationError as err:
             return Err(err)
 
-        res = await self._guard(
+        res = await guard(
             lambda: self._broker.result_read(self._queue, key),
             message="Failed to read task result",
             extra={"queue": self._queue, "message_id": key},
@@ -144,7 +126,7 @@ class Results:
         except ValidationError as err:
             return Err(err)
 
-        res = await self._guard(
+        res = await guard(
             lambda: self._broker.result_wait(
                 self._queue,
                 key,
@@ -176,7 +158,7 @@ class Results:
         except ValidationError as err:
             return Err(err)
 
-        return await self._guard(
+        return await guard(
             lambda: self._broker.result_delete(self._queue, key),
             message="Failed to delete task result",
             extra={"queue": self._queue, "message_id": key},
@@ -185,7 +167,7 @@ class Results:
     async def clear(self) -> "Result[int, BinomicError]":
         """Delete all stored outcomes in this queue and return the count."""
 
-        return await self._guard(
+        return await guard(
             lambda: self._broker.result_clear(self._queue),
             message="Failed to clear task results",
             extra={"queue": self._queue},

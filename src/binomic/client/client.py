@@ -1,26 +1,32 @@
 import contextlib
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import TYPE_CHECKING, Any, Self
 
 import anyio
 import structlog
 from anyio import AsyncContextManagerMixin
+from result import Err, Ok
 
 from binomic.base import (
+    BinomicError,
     ConfigurationError,
     UnsupportedError,
     ValidationError,
 )
 from binomic.broker import (
     BrokerDeadLetterCapability,
+    BrokerError,
     BrokerFactory,
     BrokerLifecycleCapability,
+    BrokerResultCapability,
     BrokerTelemetryCapability,
     Message,
     QueueCapacityError,
 )
 from binomic.broker.constants import DEFAULT_NAMESPACE
 from binomic.client.dlq import DeadLetters
+from binomic.client.guard import guard
+from binomic.client.results import Results
 from binomic.otel import otel
 from binomic.otel.signatures import (
     MESSAGING_DESTINATION_NAME,
@@ -35,6 +41,8 @@ from binomic.task.discover import normalize_module_names
 from binomic.worker import Master, MasterPolicy, WorkerPolicy
 
 if TYPE_CHECKING:
+    from result import Result
+
     from binomic.broker import Broker, MessageEntry
 
     from .config import BinomicConfig
@@ -228,32 +236,65 @@ class Binomic(AsyncContextManagerMixin):
                 capacity=err.capacity,
             )
 
-    async def submit(self, message: "Message") -> "MessageEntry | None":
+    async def submit(
+        self,
+        message: "Message",
+    ) -> "Result[MessageEntry, BinomicError]":
         """Submit a message for delivery according to its task's mode.
 
-        ``direct`` enqueues immediately and returns the broker's
-        ``MessageEntry``. ``None`` means the enqueue degraded internally
-        (already logged). A full target queue raises ``QueueCapacityError``.
-        ``cron`` and ``interval`` tasks are periodic and reject ``submit`` —
-        they are registered when the async context starts.
+        ``direct`` enqueues immediately and returns ``Ok(MessageEntry)``.
+        Unknown tasks, non-``direct`` tasks, full target queues
+        (``QueueCapacityError``), internal enqueue degradations
+        (``BrokerError``), and unexpected broker failures return
+        ``Err(BinomicError)``. ``cron`` and ``interval`` tasks are periodic
+        and reject ``submit`` — they are registered when the async context
+        starts.
         """
 
-        spec = self._registry.get(message.task)
+        try:
+            spec = self._registry.get(message.task)
+
+        except BinomicError as err:
+            return Err(err)
 
         if spec.mode != "direct":
-            raise ValidationError(
-                "Invalid task mode, `submit` only supports direct tasks. "
-                f"Received `{spec.mode}` task.",
-                extra={"task": message.task, "mode": spec.mode},
+            return Err(
+                ValidationError(
+                    "Invalid task mode, `submit` only supports direct tasks. "
+                    f"Received `{spec.mode}` task.",
+                    extra={"task": message.task, "mode": spec.mode},
+                )
             )
 
-        try:
-            resp = await self._enqueue(spec.queue, message)
+        res = await guard(
+            lambda: self._enqueue(spec.queue, message),
+            message="Failed to submit task",
+            extra={
+                "task": message.task,
+                "queue": spec.queue,
+                "message_id": str(message.id),
+            },
+        )
 
-        except QueueCapacityError:
-            self._count_rejection(message.task, spec.queue)
+        if isinstance(res, Err):
+            if isinstance(res.err_value, QueueCapacityError):
+                self._count_rejection(message.task, spec.queue)
 
-            raise
+            return res
+
+        resp = res.ok_value
+
+        if resp is None:
+            return Err(
+                BrokerError(
+                    "Task submission degraded",
+                    extra={
+                        "task": message.task,
+                        "queue": spec.queue,
+                        "message_id": str(message.id),
+                    },
+                )
+            )
 
         logger.debug(
             "Task submitted",
@@ -269,30 +310,74 @@ class Binomic(AsyncContextManagerMixin):
                 attributes={TASK_NAME: message.task},
             )
 
-        return resp
+        return Ok(resp)
 
-    async def dead_letters(self, queue: str) -> "DeadLetters":
+    async def _resolve_handle[H](
+        self,
+        capability: type[Any],
+        builder: Callable[[Any], H],
+        *,
+        message: str,
+        queue: str,
+    ) -> "Result[H, BinomicError]":
+
+        async def _resolve() -> H:
+
+            broker = await self._ensure_broker()
+
+            if not isinstance(broker, capability):
+                raise UnsupportedError(
+                    f"Broker {type(broker).__name__} does not implement "
+                    f"{capability.__name__}; handle is unavailable",
+                    extra={
+                        "broker": type(broker).__name__,
+                        "capability": capability.__name__,
+                    },
+                )
+
+            return builder(broker)
+
+        return await guard(
+            _resolve,
+            message=message,
+            extra={"queue": queue},
+        )
+
+    async def dead_letters(
+        self,
+        queue: str,
+    ) -> "Result[DeadLetters, BinomicError]":
         """Resolve the broker and return its dead-letter operations handle.
 
         Client-side resolution: lazily creates and starts the broker, probes
         the DLQ capability, then hands the narrowed broker to a ``DeadLetters``
-        handle bound to ``queue`` (inspect, replay, and on-demand pruning;
-        the worker's retention sweep is the automatic default).
+        handle bound to ``queue`` inside ``Ok(...)``, or ``Err(BinomicError)``
+        when resolution fails or the capability is absent.
         """
 
-        broker = await self._ensure_broker()
+        return await self._resolve_handle(
+            BrokerDeadLetterCapability,
+            lambda broker: DeadLetters(broker, queue),
+            message="Failed to resolve dead-letter handle",
+            queue=queue,
+        )
 
-        if not isinstance(broker, BrokerDeadLetterCapability):
-            raise UnsupportedError(
-                f"Broker {type(broker).__name__} does not implement "
-                "BrokerDeadLetterCapability; dead-letter management is unavailable",
-                extra={
-                    "broker": type(broker).__name__,
-                    "capability": "BrokerDeadLetterCapability",
-                },
-            )
+    async def results(
+        self,
+        queue: str,
+    ) -> "Result[Results, BinomicError]":
+        """Resolve the broker and return its task-result operations handle."""
 
-        return DeadLetters(broker, queue)
+        return await self._resolve_handle(
+            BrokerResultCapability,
+            lambda broker: Results(
+                broker,
+                queue,
+                default_timeout=self._config.task_timeout,
+            ),
+            message="Failed to resolve results handle",
+            queue=queue,
+        )
 
     async def _register_interval_cron_tasks(self) -> None:
 
@@ -365,6 +450,7 @@ class Binomic(AsyncContextManagerMixin):
                     heartbeat_interval=self._config.heartbeat_interval,
                     reclaim_interval=self._config.reclaim_interval,
                     dlq_retention=self._config.dlq_retention,
+                    result_ttl=self._config.result_ttl,
                     worker_init=self._config.worker_init,
                     otel_enabled=self._config.otel_enabled,
                 ),

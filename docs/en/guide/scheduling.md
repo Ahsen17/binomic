@@ -72,12 +72,15 @@ takes no timezone configuration, so `cron="0 9 * * *"` means **9 AM UTC**, not
 
 `Binomic.submit` hands a `Message` to the client, but it **supports only the
 `direct` mode**: the message is written to the task's declared queue
-immediately, and the broker's `MessageEntry` is returned (stream entry id,
-queue, message and enqueue stamp). When an internal script failure makes the
-broker degrade, the result is `None` and `submit` passes it through. Calling
-`submit` on a `cron` or `interval` task raises `ValidationError` — periodic tasks
+immediately, and `Result[MessageEntry, BinomicError]` is returned (`Ok(MessageEntry)`
+carries stream entry id, queue, message and enqueue stamp; internal degradations,
+unknown tasks, or capacity rejections return `Err(BinomicError)`). Calling
+`submit` on a `cron` or `interval` task returns `Err(ValidationError)` — periodic tasks
 do not accept one-off submissions; their firings are registered automatically
-by the client at startup (see the next section). Which stream a message lands
+by the client at startup (see the next section). Only `direct` tasks may declare
+`result=True` (periodic tasks with `result=True` raise `ValidationError` at
+decoration time), allowing callers to read or await `msgspec.json`-encoded
+outcomes via `await binomic.results(queue)`. Which stream a message lands
 in is decided by the **queue in the task declaration**; `submit` does not take
 a caller-specified queue.
 
@@ -92,7 +95,7 @@ from binomic.broker import Message
 
 # `binomic` is built as shown in the quick start
 async with binomic:
-    await binomic.submit(Message(task="example", args=[1]))
+    entry = (await binomic.submit(Message(task="example", args=[1]))).unwrap()
 ```
 
 ## Registering periodic tasks

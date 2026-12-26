@@ -560,9 +560,9 @@ class RedisBroker(
         ttl: float | None = None,
     ) -> bool:
 
-        if ttl is not None and ttl <= 0:
+        if ttl is not None and (not math.isfinite(ttl) or ttl <= 0):
             raise ValidationError(
-                f"`ttl` must be positive, got {ttl}",
+                f"`ttl` must be positive finite, got {ttl}",
                 extra={"ttl": ttl},
             )
 
@@ -604,9 +604,9 @@ class RedisBroker(
         timeout: float | None = None,
     ) -> "Outcome":
 
-        if timeout is not None and timeout <= 0:
+        if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
             raise ValidationError(
-                f"`timeout` must be positive, got {timeout}",
+                f"`timeout` must be positive finite, got {timeout}",
                 extra={"timeout": timeout},
             )
 

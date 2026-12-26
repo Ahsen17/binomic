@@ -206,6 +206,12 @@ class TestResultsWait:
         assert isinstance(bad, Err)
         assert isinstance(bad.err_value, ValidationError)
 
+        for non_finite in (float("nan"), float("inf")):
+            bad_nf = await results.wait(msg.id, timeout=non_finite)
+
+            assert isinstance(bad_nf, Err)
+            assert isinstance(bad_nf.err_value, ValidationError)
+
         timed_out = await results.wait(msg.id, timeout=0.05)
 
         assert isinstance(timed_out, Err)

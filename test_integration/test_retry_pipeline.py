@@ -9,6 +9,7 @@ from uuid import uuid4
 import anyio
 import pytest
 from redis.asyncio import Redis as AsyncRedis
+from result import Ok
 
 from binomic.broker import Message
 from binomic.broker.constants import DEFAULT_NAMESPACE
@@ -47,9 +48,11 @@ class TestRetryPipeline:
         )
 
         async with client:
-            await client.submit(
+            submitted = await client.submit(
                 Message(task="count_then_fail", args=[probe_dsn, attempts_key]),
             )
+
+            assert isinstance(submitted, Ok)
 
             with anyio.move_on_after(EXECUTION_TIMEOUT):
                 while int(await redis_client.get(attempts_key) or 0) < MAX_ATTEMPTS:

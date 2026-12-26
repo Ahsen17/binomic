@@ -1171,6 +1171,10 @@ class TestResults:
         with pytest.raises(ValidationError, match="ttl"):
             await broker.result_save("default", outcome, ttl=0.0)
 
+        for non_finite in (float("nan"), float("inf")):
+            with pytest.raises(ValidationError, match="ttl"):
+                await broker.result_save("default", outcome, ttl=non_finite)
+
     async def test_save_failure_returns_false(
         self,
         broker: RedisBroker,
@@ -1206,9 +1210,11 @@ class TestResults:
         results: list[Outcome] = []
 
         async def waiter() -> None:
+
             results.append(await broker.result_wait("default", str(msg.id), timeout=None))
 
         async def publisher() -> None:
+
             await anyio.sleep(0.05)
             await broker.result_save("default", outcome, ttl=60.0)
 
@@ -1243,6 +1249,12 @@ class TestResults:
         with pytest.raises(ValidationError, match="timeout"):
             await broker.result_wait("default", str(make_message().id), timeout=0.0)
 
+        for non_finite in (float("nan"), float("inf")):
+            with pytest.raises(ValidationError, match="timeout"):
+                await broker.result_wait(
+                    "default", str(make_message().id), timeout=non_finite
+                )
+
     async def test_wait_propagates_cancellation(
         self,
         broker: RedisBroker,
@@ -1253,9 +1265,12 @@ class TestResults:
         cancelled = False
 
         async def waiter() -> None:
+
             nonlocal cancelled
+
             try:
                 await broker.result_wait("default", str(msg.id), timeout=10.0)
+
             except anyio.get_cancelled_exc_class():
                 cancelled = True
                 raise

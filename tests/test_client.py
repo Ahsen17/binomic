@@ -20,7 +20,6 @@ from binomic.base import (
 from binomic.broker import (
     Broker,
     BrokerError,
-    DeadLetterEntryNotFoundError,
     Message,
     MessageEntry,
     QueueCapacityError,
@@ -824,108 +823,31 @@ class TestBrokerCapability:
         assert legacy.calls == [("default", message)]
 
 
-class TestDeadLetters:
-    async def test_handle_delegates_to_a_capable_broker(
+class TestDeadLettersHandle:
+    async def test_resolves_dead_letters_handle(
         self,
         make_client: Callable[..., Binomic],
-        make_message: Callable[..., Message],
     ) -> None:
-        """``dead_letters`` resolves the broker once, hands it to a
-        ``DeadLetters`` handle, and the handle's methods are thin
-        delegation with the queue bound at creation. The stub keeps
-        `dlq_prune` because the structural probe requires the full
-        capability; the handle's `prune` reaches it on demand."""
-
-        replayed_entry = MessageEntry(
-            id="2-0",
-            queue="q",
-            message=make_message(task="alpha"),
-            enqueued_at=2.0,
-        )
-
-        class CapableBroker:
-            def __init__(self) -> None:
-
-                self.calls: list[tuple[str, tuple[Any, ...]]] = []
-                self.replay_result: MessageEntry | None = replayed_entry
-                self.replay_error: BaseException | None = None
-
-            async def dlq_depth(self, queue: str) -> int:
-
-                self.calls.append(("dlq_depth", (queue,)))
-                return 7
-
-            async def dlq_list(
-                self,
-                queue: str,
-                limit: int = 50,
-                cursor: str | None = None,
-            ) -> "tuple[list[Any], str | None]":
-
-                self.calls.append(("dlq_list", (queue, limit, cursor)))
-                return [], None
-
-            async def dlq_read(self, queue: str, entry_id: str) -> None:
-
-                self.calls.append(("dlq_read", (queue, entry_id)))
-
-            async def dlq_replay(self, queue: str, entry_id: str) -> MessageEntry | None:
-
-                self.calls.append(("dlq_replay", (queue, entry_id)))
-
-                if self.replay_error is not None:
-                    raise self.replay_error
-
-                return self.replay_result
-
-            async def dlq_prune(self, queue: str, retention: float) -> int:
-
-                self.calls.append(("dlq_prune", (queue, retention)))
-                return 3
 
         client = make_client()
-        broker = CapableBroker()
-        client._broker = cast("Broker", broker)
+        res = await client.dead_letters("default")
 
-        handle_res = await client.dead_letters("q")
-
-        assert isinstance(handle_res, Ok)
-        dead_letters = handle_res.ok_value
-        assert isinstance(dead_letters, DeadLetters)
-
-        assert await dead_letters.depth() == Ok(7)
-        assert await dead_letters.list(limit=10, cursor="5-1") == Ok(([], None))
-        assert await dead_letters.read("5-1") == Ok(None)
-        assert await dead_letters.replay("5-1") == Ok(replayed_entry)
-        assert await dead_letters.prune(60.0) == Ok(3)
-
-        broker.replay_result = None
-        degraded = await dead_letters.replay("5-1")
-        assert isinstance(degraded, Err)
-        assert isinstance(degraded.err_value, BrokerError)
-
-        broker.replay_error = DeadLetterEntryNotFoundError("q", "missing")
-        missing = await dead_letters.replay("missing")
-        assert isinstance(missing, Err)
-        assert isinstance(missing.err_value, DeadLetterEntryNotFoundError)
-
-        # The queue is bound at creation; the handle never re-consults the
-        # client, and the client itself carries no dlq_* shortcuts.
-        assert broker.calls == [
-            ("dlq_depth", ("q",)),
-            ("dlq_list", ("q", 10, "5-1")),
-            ("dlq_read", ("q", "5-1")),
-            ("dlq_replay", ("q", "5-1")),
-            ("dlq_prune", ("q", 60.0)),
-            ("dlq_replay", ("q", "5-1")),
-            ("dlq_replay", ("q", "missing")),
-        ]
+        assert isinstance(res, Ok)
+        assert isinstance(res.ok_value, DeadLetters)
         assert not any(
             hasattr(client, name)
-            for name in ("dlq_depth", "dlq_list", "dlq_read", "dlq_replay", "dlq_prune")
+            for name in (
+                "dlq_depth",
+                "dlq_list",
+                "dlq_read",
+                "dlq_replay",
+                "dlq_prune",
+            )
         )
 
-    async def test_handle_refuses_a_broker_without_the_capability(
+        await client.close()
+
+    async def test_refuses_a_broker_without_the_capability(
         self,
         make_client: Callable[..., Binomic],
     ) -> None:

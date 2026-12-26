@@ -1,3 +1,4 @@
+import math
 from collections.abc import Callable
 
 from binomic.base import BaseStruct, ValidationError
@@ -70,8 +71,11 @@ class BinomicConfig(BaseStruct):
                 extra={"field": "dlq_retention", "dlq_retention": self.dlq_retention},
             )
 
-        if self.result_ttl is not None and self.result_ttl <= 0:
+        if self.result_ttl is not None and (
+            not math.isfinite(self.result_ttl) or self.result_ttl <= 0
+        ):
             raise ValidationError(
-                f"`result_ttl` must be None or a positive number, got {self.result_ttl}",
+                f"`result_ttl` must be None or a positive finite number, "
+                f"got {self.result_ttl}",
                 extra={"field": "result_ttl", "result_ttl": self.result_ttl},
             )

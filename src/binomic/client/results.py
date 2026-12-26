@@ -1,8 +1,9 @@
+import math
 from typing import TYPE_CHECKING, Any, Final
 
 from result import Err, Ok
 
-from binomic.base import BinomicError, ValidationError
+from binomic.base import ValidationError
 from binomic.broker import OutcomeError
 
 from .guard import guard
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
 
     from result import Result
 
+    from binomic.base import BinomicError
     from binomic.broker import BrokerResultCapability, Outcome
 
 
@@ -112,10 +114,12 @@ class Results:
             self._default_timeout if isinstance(timeout, _Unset) else timeout
         )
 
-        if effective_timeout is not None and effective_timeout <= 0:
+        if effective_timeout is not None and (
+            not math.isfinite(effective_timeout) or effective_timeout <= 0
+        ):
             return Err(
                 ValidationError(
-                    f"`timeout` must be positive, got {effective_timeout}",
+                    f"`timeout` must be positive finite, got {effective_timeout}",
                     extra={"field": "timeout", "timeout": effective_timeout},
                 )
             )

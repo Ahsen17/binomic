@@ -56,7 +56,7 @@ The check and the write run atomically inside one Lua script: at the limit the
 as `QueueCapacityError` (carrying the depth and the limit observed at
 rejection). The two submission paths behave differently:
 
-- `direct`: `submit` lets `QueueCapacityError` propagate to the caller, who
+- `direct`: `submit` returns `Err(QueueCapacityError)` to the caller, who
   decides between retrying and giving up;
 - `cron` / `interval`: delivery happens inside a scheduler job with no channel
   back to a caller — a rejection is logged as a warning, counted
@@ -100,19 +100,19 @@ preserved whole: inspectable and replayable.
 A broker implementing `BrokerDeadLetterCapability` (the built-in `RedisBroker` does)
 exposes inspection, replay and pruning methods. The client does not mirror
 them directly: `await client.dead_letters(queue)` resolves the broker and
-probes the capability (raising `UnsupportedError` when the broker lacks
-it), returning a **`DeadLetters` operations handle** bound to that queue —
-inspection, replay and on-demand pruning go through the handle. The worker's
+probes the capability (returning `Err(UnsupportedError)` when the broker lacks
+it), returning `Ok(DeadLetters)` — a **`DeadLetters` operations handle** bound to that queue.
+Inspection, replay and on-demand pruning go through the handle and return `Result[..., BinomicError]`. The worker's
 periodic sweep (see "Retention") is the automatic default; the handle's
 `prune` is the explicit trigger over the same primitive:
 
 | Handle method | Delegates to | Behavior |
 |-|-|-|
-| `dead_letters.depth()` | `dlq_depth(queue)` | How many dead letters the queue currently holds |
-| `dead_letters.list(limit=50, cursor=None)` | `dlq_list(...)` | Pages oldest-first, returning `(records, next_cursor)`; the cursor is an exclusive bound, so pages never repeat or skip |
-| `dead_letters.read(entry_id)` | `dlq_read(...)` | One full record by stream entry id, or `None` |
-| `dead_letters.replay(entry_id)` | `dlq_replay(...)` | Replay (semantics below) |
-| `dead_letters.prune(retention)` | `dlq_prune(...)` | Delete records that entered the DLQ more than `retention` seconds ago (`retention` must be positive); same primitive as the worker's sweep, triggered on demand |
+| `dead_letters.depth()` | `dlq_depth(queue)` | Returns `Ok(count)` of dead letters currently held |
+| `dead_letters.list(limit=50, cursor=None)` | `dlq_list(...)` | Pages oldest-first, returning `Ok((records, next_cursor))`; the cursor is an exclusive bound, so pages never repeat or skip |
+| `dead_letters.read(entry_id)` | `dlq_read(...)` | Returns `Ok(DeadLetterEntry)` by stream entry id, or `Ok(None)` |
+| `dead_letters.replay(entry_id)` | `dlq_replay(...)` | Replay (semantics below), returning `Ok(MessageEntry)` or `Err(...)` |
+| `dead_letters.prune(retention)` | `dlq_prune(...)` | Delete records that entered the DLQ more than `retention` seconds ago (`retention` must be positive), returning `Ok(count)` |
 
 Records come back as `DeadLetterEntry` (subclassing `MessageEntry`): `id` (the
 DLQ stream entry id — the handle for replays and deletion), `queue`,
@@ -132,9 +132,10 @@ message**:
   which stays as the trace that this message was replayed;
 - the same entry may be replayed repeatedly, and every replay is a fresh
   execution — whether and how often to replay is the caller's judgment;
-- a full target queue raises `QueueCapacityError` (same as `submit`); an
-  unknown entry (including one already pruned) raises
-  `DeadLetterEntryNotFoundError`.
+- a full target queue returns `Err(QueueCapacityError)` (same as `submit`); an
+  unknown entry (including one already pruned) returns
+  `Err(DeadLetterEntryNotFoundError)`; an internal enqueue degradation returns
+  `Err(BrokerError)`.
 
 ### Retention (automatic cleanup)
 

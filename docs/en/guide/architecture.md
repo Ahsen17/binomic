@@ -17,9 +17,10 @@ flowchart TD
 ## Components
 
 - **Producer**: `Binomic.submit` branches on the task's mode — a `direct` task
-  is enqueued immediately through the broker that `BrokerFactory` creates;
+  is enqueued immediately through the broker that `BrokerFactory` creates
+  (returning `Result[MessageEntry, BinomicError]`);
   `cron` and `interval` tasks **do not go through** `submit` (calling it on
-  them raises `ValidationError`) and are instead registered as periodic jobs when
+  them returns `Err(ValidationError)`) and are instead registered as periodic jobs when
   the client starts. Which stream a message lands in comes from the task
   declaration (`TaskSpec.queue`), not from the caller.
 - **Scheduler**: `TaskScheduler` creates the matching trigger for each of the

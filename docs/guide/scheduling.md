@@ -59,10 +59,9 @@ def poll() -> None: ...
 ## 提交任务
 
 `Binomic.submit` 把一条 `Message` 交给客户端处理，但**只支持 `direct` 模式**：
-它立即把消息写入任务声明的队列，并返回 broker 写入的 `MessageEntry`（含 stream
-条目 id、队列、消息与投递时间戳）。内部脚本失败时 broker 降级返回 `None`，`submit`
-原样透传。对 `cron` 或 `interval` 任务调用 `submit` 会抛 `ValidationError` —— 周期任务
-不接受单次提交，它们的触发由客户端在启动时自动注册（见下节）。消息进哪条 Stream
+它立即把消息写入任务声明的队列，并返回 `Result[MessageEntry, BinomicError]`（`Ok(MessageEntry)` 含 stream
+条目 id、队列、消息与投递时间戳；内部脚本失败、未知任务、容量拒绝等均返回 `Err(BinomicError)`）。对 `cron` 或 `interval` 任务调用 `submit` 会返回 `Err(ValidationError)` —— 周期任务
+不接受单次提交，它们的触发由客户端在启动时自动注册（见下节）。只有 `direct` 任务允许声明 `result=True`（周期任务设 `result=True` 在装饰期直接抛 `ValidationError`），Worker 会在终态以 `msgspec.json` 持久化 `Outcome`，并通过 `await binomic.results(queue)` 提供的 `Results` 句柄读取或等待结果。消息进哪条 Stream
 由**任务声明里的队列**决定，`submit` 不接受调用方指定队列。
 
 ```{note}
@@ -75,7 +74,7 @@ from binomic.broker import Message
 
 # `binomic` 的构造见「快速上手」
 async with binomic:
-    await binomic.submit(Message(task="example", args=[1]))
+    entry = (await binomic.submit(Message(task="example", args=[1]))).unwrap()
 ```
 
 ## 周期任务的注册

@@ -27,6 +27,11 @@ def example(index: int = 0) -> None:
     print(f"[{index}] Current time: {time.time()}")
 
 
+@task("default", result=True)
+def add(a: int, b: int) -> int:
+    return a + b
+
+
 @task("default", mode="cron", cron="*/5 * * * *")  # runs every 5 minutes
 def periodic() -> None: ...
 
@@ -64,8 +69,17 @@ binomic: Binomic = factory.create()
 # and exposes the submission entry point; construction has already
 # discovered and registered every tasks.py module inside myapp
 async with binomic:
-    await binomic.submit(Message(task="example", args=[1]))
+    entry = (await binomic.submit(Message(task="add", args=[1, 2]))).unwrap()
+    results = (await binomic.results("default")).unwrap()
+    total = (await results.wait(entry.message.id)).unwrap()
 ```
+
+- Operational methods on `Binomic`, `DeadLetters`, and `Results` return
+  `result.Result[..., BinomicError]` (`Ok` / `Err`); only `direct` tasks
+  declared with `@task(..., result=True)` persist an `Outcome` in Redis under
+  `message.id` (for `BinomicConfig.result_ttl` seconds, `600.0` by default),
+  retrievable via `Results.read` (`Ok(None)` while pending, `Ok(Outcome)` once
+  ready) or `Results.wait` (`Ok(value)`);
 
 - `broker_dsn` is the **only** Redis connection you supply: both delivery and
   consumption go through the Redis Streams it points at, while the master's

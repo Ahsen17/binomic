@@ -13,6 +13,7 @@ from uuid import uuid4
 import anyio
 import pytest
 from redis.asyncio import Redis as AsyncRedis
+from result import Ok
 
 from binomic.broker import Message
 from binomic.client import Binomic, BinomicConfig
@@ -51,9 +52,11 @@ class TestTelemetryPipeline:
         )
 
         async with client:
-            await client.submit(
+            submitted = await client.submit(
                 Message(task="write_result", args=[probe_dsn, result_key]),
             )
+
+            assert isinstance(submitted, Ok)
 
             executed = False
             with anyio.move_on_after(EXECUTION_TIMEOUT):

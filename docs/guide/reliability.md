@@ -42,8 +42,7 @@
 写入并返回拒绝，broker 将其抛为 `QueueCapacityError`（携带拒绝时的深度与上限）。
 两条提交路径的行为不同：
 
-- `direct`：`submit` 将 `QueueCapacityError` 原样抛给调用方，由调用方决定重试
-  或放弃；
+- `direct`：`submit` 返回 `Err(QueueCapacityError)`，由调用方决定重试或放弃；
 - `cron` / `interval`：投递发生在调度作业内部、没有调用方通道，被拒时记录 warning
   日志、计数（`binomic.task.rejections`，受 `otel_enabled` 门控）并放弃该次投递；
   周期任务下一轮自然重试。
@@ -77,18 +76,18 @@ retry 与 reclaim 的重入前后深度不变（同脚本内先加新、后删�
 
 实现了 `BrokerDeadLetterCapability` 的 broker（内置 `RedisBroker` 即是）提供检查、重放
 与清理方法。client 不直接暴露这些方法：`await client.dead_letters(queue)` 完成
-broker 解析与能力探测（broker 不支持该能力时抛 `UnsupportedError`），返回
-绑定该队列的 **`DeadLetters` 操作句柄**，检查、重放与按需清理经句柄进行；
+broker 解析与能力探测（broker 不支持该能力时返回 `Err(UnsupportedError)`），成功时返回
+`Ok(DeadLetters)`（绑定该队列的 **`DeadLetters` 操作句柄**），检查、重放与按需清理经句柄进行并返回 `Result[..., BinomicError]`；
 worker 的周期清理（见「保留策略」）是自动默认，句柄的 `prune` 是同一维护原语
 的显式触发口径：
 
 | 句柄方法 | 委托 | 行为 |
 |-|-|-|
-| `dead_letters.depth()` | `dlq_depth(queue)` | DLQ 当前记录条数 |
-| `dead_letters.list(limit=50, cursor=None)` | `dlq_list(...)` | 按进入顺序分页，返回 `(记录列表, 下一页游标)`；游标是排他边界，翻页不重不漏 |
-| `dead_letters.read(entry_id)` | `dlq_read(...)` | 按条目 id 读取单条完整记录，不存在返回 `None` |
-| `dead_letters.replay(entry_id)` | `dlq_replay(...)` | 重放（语义见下） |
-| `dead_letters.prune(retention)` | `dlq_prune(...)` | 删除进入 DLQ 超过 `retention` 秒的记录（`retention` 须为正数）；与 worker 周期清理共用同一原语，此处按需触发 |
+| `dead_letters.depth()` | `dlq_depth(queue)` | 返回 `Ok(当前记录条数)` |
+| `dead_letters.list(limit=50, cursor=None)` | `dlq_list(...)` | 按进入顺序分页，返回 `Ok((记录列表, 下一页游标))`；游标是排他边界，翻页不重不漏 |
+| `dead_letters.read(entry_id)` | `dlq_read(...)` | 按条目 id 读取单条完整记录，不存在返回 `Ok(None)` |
+| `dead_letters.replay(entry_id)` | `dlq_replay(...)` | 重放（语义见下），返回 `Ok(MessageEntry)` 或 `Err(...)` |
+| `dead_letters.prune(retention)` | `dlq_prune(...)` | 删除进入 DLQ 超过 `retention` 秒的记录（`retention` 须为正数），返回 `Ok(删除条数)` |
 
 记录以 `DeadLetterEntry` 返回（继承 `MessageEntry`）：`id`（DLQ stream 条目 id，是
 重放与删除的定位符）、`queue`、`message`（原消息，含终态 `attempt`）、`enqueued_at`
@@ -103,8 +102,8 @@ worker 的周期清理（见「保留策略」）是自动默认，句柄的 `pr
 - 原始 payload 原样保留；
 - **源记录保留**：重放不删除 DLQ 记录，它保留「这条消息曾被重放过」的痕迹；
 - 同一条目可以重复重放，每次都产生一次新的执行——是否重放、重放几次由调用方判断；
-- 目标队列已满时抛 `QueueCapacityError`（与 `submit` 一致）；条目不存在（含已被
-  清理）时抛 `DeadLetterEntryNotFoundError`。
+- 目标队列已满时返回 `Err(QueueCapacityError)`（与 `submit` 一致）；条目不存在（含已被
+  清理）时返回 `Err(DeadLetterEntryNotFoundError)`；入队降级时返回 `Err(BrokerError)`。
 
 ### 保留策略（自动清理）
 

@@ -84,3 +84,7 @@ class TestBinomicConfig:
 
         with pytest.raises(ValidationError, match="result_ttl"):
             BinomicConfig(queues=["default"], result_ttl=-5.0)
+
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(ValidationError, match="result_ttl"):
+                BinomicConfig(queues=["default"], result_ttl=bad)

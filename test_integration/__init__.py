@@ -7,3 +7,4 @@ during collection.
 
 E2E_QUEUE: str = "e2e-pipeline"
 RETRY_QUEUE: str = "retry-pipeline"
+RESULT_QUEUE: str = "result-pipeline"

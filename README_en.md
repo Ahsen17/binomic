@@ -25,9 +25,12 @@ the fleet and reclaims work from dead consumers. Message payloads are serialized
 ## Features
 
 - **Declarative tasks**: the `@task()` decorator with `direct` (immediate),
-  `cron` (cron expression), and `interval` (fixed interval) modes
+  `cron` (cron expression), and `interval` (fixed interval) modes; `direct`
+  tasks can opt into `result=True` to persist return values
 - **Redis Streams broker**: reliable delivery built on consumer groups and the
-  PEL, with `xautoclaim`-based reclaim of messages from dead consumers
+  PEL, with `xautoclaim`-based reclaim of messages from dead consumers; client
+  and management APIs (`Binomic`, `DeadLetters`, `Results`) uniformly return
+  `result.Result[..., BinomicError]` (`Ok` / `Err`)
 - **Retries and dead-letter queue**: failed messages are redelivered after a
   backoff (1.5 seconds, doubling, capped at 30) up to `max_attempts`
   (3 by default); timed-out, stale and exhausted messages land in a dead
@@ -77,6 +80,11 @@ def example(index: int = 0) -> None:
     print(f"[{index}] Current time: {time.time()}")
 
 
+@task("default", result=True)
+def add(a: int, b: int) -> int:
+    return a + b
+
+
 @task("default", mode="cron", cron="*/5 * * * *")  # runs every 5 minutes
 def periodic() -> None: ...
 
@@ -112,17 +120,23 @@ binomic: Binomic = factory.create()
 # and exposes the submission entry point; construction has already
 # discovered and registered every tasks.py module inside myapp
 async with binomic:
-    await binomic.submit(Message(task="example", args=[1]))
+    entry = (await binomic.submit(Message(task="add", args=[1, 2]))).unwrap()
+    results = (await binomic.results("default")).unwrap()
+    total = (await results.wait(entry.message.id)).unwrap()
 ```
 
 Which stream a message lands in is decided by the queue in the task
 declaration (a message does not specify one), and `enqueued_at` is stamped by
 the client-side broker at enqueue time (not onto the `Message`), so it needs no manual
-assignment. `submit` supports only the `direct` mode and returns the broker's
-`MessageEntry` (`None` when an internal failure degrades the enqueue): `cron`
-and `interval` tasks are registered automatically when the client starts, and
-calling `submit` on them raises
-`ValidationError` (all framework errors inherit from `BinomicError`). The
+assignment. `submit` supports only the `direct` mode and returns
+`Result[MessageEntry, BinomicError]` (internal enqueue degradations and full
+queues surface as `Err(...)`): `cron` and `interval` tasks are registered
+automatically when the client starts, and calling `submit` on them returns
+`Err(ValidationError)` (all framework errors inherit from `BinomicError`). For
+`direct` tasks declared with `result=True`, the worker stores a JSON-encoded
+`Outcome` under `message.id` (retained for `BinomicConfig.result_ttl` seconds,
+`600.0` by default) readable and awaitable via `Binomic.results(queue)`
+(`Results`: `read` / `wait` / `delete` / `clear`). The
 worker tuning knobs are `BinomicConfig` fields too:
 `task_timeout` / `read_count` / `poll_interval` / `heartbeat_interval` /
 `reclaim_interval` — see the [reliability guide](docs/en/guide/reliability.md).

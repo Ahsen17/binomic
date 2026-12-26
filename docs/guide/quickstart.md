@@ -27,6 +27,11 @@ def example(index: int = 0) -> None:
     print(f"[{index}] Current time: {time.time()}")
 
 
+@task("default", result=True)
+def add(a: int, b: int) -> int:
+    return a + b
+
+
 @task("default", mode="cron", cron="*/5 * * * *")  # 每 5 分钟执行
 def periodic() -> None: ...
 
@@ -59,8 +64,12 @@ binomic: Binomic = factory.create()
 # 进入上下文后启动 Master（创建 worker 子进程）并提供提交入口；
 # 构造时已自动发现 myapp 包内所有 tasks.py 模块并注册任务
 async with binomic:
-    await binomic.submit(Message(task="example", args=[1]))
+    entry = (await binomic.submit(Message(task="add", args=[1, 2]))).unwrap()
+    results = (await binomic.results("default")).unwrap()
+    total = (await results.wait(entry.message.id)).unwrap()
 ```
+
+- `Binomic`、`DeadLetters` 与 `Results` 的业务方法统一返回 `result.Result[..., BinomicError]`（`Ok` / `Err`）；只有声明了 `@task(..., result=True)` 的 `direct` 任务会在完成时将 `Outcome` 持久化到 Redis，可通过 `Results.read`（未就绪为 `Ok(None)`，就绪为 `Ok(Outcome)`）或 `Results.wait`（返回 `Ok(value)`）按 `message.id` 读取/等待，保留时长由 `BinomicConfig.result_ttl`（默认 `600.0` 秒）控制；
 
 - `broker_dsn` 是**唯一**需要提供的 Redis 连接：消息投递与消费都走它指向的
   Redis Streams；Master 对 Worker 的存活监督走进程间 IPC，不需要 Redis；

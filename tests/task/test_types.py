@@ -7,6 +7,7 @@ class TestTaskSpec:
     def test_result_defaults_to_false(self) -> None:
 
         def work(x: int) -> int:
+
             return x + 1
 
         spec = TaskSpec(name="work", queue="default", func=work, mode="direct")
@@ -16,9 +17,11 @@ class TestTaskSpec:
     async def test_call_supports_sync_and_async_callables(self) -> None:
 
         def sync_fn(x: int) -> int:
+
             return x * 2
 
         async def async_fn(x: int) -> int:
+
             return x * 3
 
         sync_spec = TaskSpec(

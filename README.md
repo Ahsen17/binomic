@@ -23,9 +23,10 @@ Binomic 是一个自定义异步任务框架：以装饰器声明任务，以 Re
 ## 特性
 
 - **声明式任务**：`@task()` 装饰器，支持 `direct`（立即）、`cron`（cron 表达式）、
-  `interval`（固定间隔）三种模式
+  `interval`（固定间隔）三种模式；`direct` 任务可通过 `result=True` 持久化返回值
 - **Redis Streams 消息代理**：基于消费者组与 PEL 的可靠投递，支持通过
-  `xautoclaim` 回收失联消费者的消息
+  `xautoclaim` 回收失联消费者的消息；客户端与管理面（`Binomic`、`DeadLetters`、
+  `Results`）统一返回 `result.Result[..., BinomicError]`（`Ok` / `Err`）
 - **失败重试与死信队列**：失败的消息按退避（1.5 秒起、逐次翻倍、封顶 30 秒）在
   `max_attempts`（默认 3）之内重投；超时、超龄与耗尽次数的消息进入死信队列（DLQ），
   可检查、可重放、按保留策略自动清理（默认 7 天），并支持 `on_dead` 死信通知钩子
@@ -69,6 +70,11 @@ def example(index: int = 0) -> None:
     print(f"[{index}] Current time: {time.time()}")
 
 
+@task("default", result=True)
+def add(a: int, b: int) -> int:
+    return a + b
+
+
 @task("default", mode="cron", cron="*/5 * * * *")  # 每 5 分钟执行
 def periodic() -> None: ...
 
@@ -100,14 +106,16 @@ binomic: Binomic = factory.create()
 # 进入上下文后启动 Master（创建 worker 子进程）并提供提交入口；
 # 构造时已自动发现 myapp 包内所有 tasks.py 模块并注册任务
 async with binomic:
-    await binomic.submit(Message(task="example", args=[1]))
+    entry = (await binomic.submit(Message(task="add", args=[1, 2]))).unwrap()
+    results = (await binomic.results("default")).unwrap()
+    total = (await results.wait(entry.message.id)).unwrap()
 ```
 
 消息进哪条 Stream 由任务声明里的队列决定（消息上不指定队列）；`enqueued_at` 由客户端进程内的
 broker 在 enqueue 时写入时间戳（不是 `Message` 上的字段），无需手工赋值。`submit`
-只支持 `direct` 模式并返回 broker 写入的 `MessageEntry`（内部失败降级时为
-`None`）：`cron` 与 `interval` 任务在客户端启动时自动注册，
-对其调用 `submit` 会抛 `ValidationError`（所有框架异常均派生自 `BinomicError`）。`module_name` 支持传入单个包名或互不重叠的多包名序列；Redis key 前缀与消费者组名（`namespace`）为内部固定常量（`"binomic"`），客户端与 Worker 自动共用同一命名空间，它不是用户面参数。Worker 的调节旋钮同样是 `BinomicConfig` 字段：
+只支持 `direct` 模式并返回 `Result[MessageEntry, BinomicError]`（内部失败降级、队列满等
+均封装为 `Err(...)`）：`cron` 与 `interval` 任务在客户端启动时自动注册，
+对其调用 `submit` 返回 `Err(ValidationError)`（所有框架异常均派生自 `BinomicError`）。对于声明了 `result=True` 的 `direct` 任务，Worker 会在完成时以 `msgspec.json` 写入 `Outcome`（由 `BinomicConfig.result_ttl` 控制保留时间，默认 600 秒），并通过 `Binomic.results(queue)` 提供的 `Results` 句柄按 `message.id` 进行 `read` / `wait` / `delete` / `clear`。`module_name` 支持传入单个包名或互不重叠的多包名序列；Redis key 前缀与消费者组名（`namespace`）为内部固定常量（`"binomic"`），客户端与 Worker 自动共用同一命名空间，它不是用户面参数。Worker 的调节旋钮同样是 `BinomicConfig` 字段：
 `task_timeout` / `read_count` / `poll_interval` / `heartbeat_interval` /
 `reclaim_interval`，语义见[可靠性指南](docs/guide/reliability.md)；投递侧容量上限
 `capacity`（所有队列未确认总数的统一上限，默认 `None` 不限流）也是它的字段，见同一

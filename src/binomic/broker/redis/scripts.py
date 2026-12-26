@@ -580,7 +580,7 @@ if ttl_ms and ttl_ms ~= "" then
         return reply_error("Invalid `ttl_ms` value")
     end
 
-    redis.call("SET", rk, outcome_json, "PX", tostring(ms))
+    redis.call("SET", rk, outcome_json, "PX", string.format("%.0f", ms))
 else
     redis.call("SET", rk, outcome_json)
 end

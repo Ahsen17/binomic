@@ -17,8 +17,9 @@ flowchart TD
 ## 组件
 
 - **Producer**：`Binomic.submit` 按任务的模式分支处理 —— `direct` 任务立即经
-  `BrokerFactory` 创建代理并 `enqueue` 消息；`cron` 与 `interval` 任务**不经**
-  `submit`（对其调用会抛 `ValidationError`），而是在客户端启动时按声明注册为周期作业。
+  `BrokerFactory` 创建代理并 `enqueue` 消息（返回 `Result[MessageEntry, BinomicError]`）；
+  `cron` 与 `interval` 任务**不经**`submit`（对其调用会返回 `Err(ValidationError)`），
+  而是在客户端启动时按声明注册为周期作业。
   消息进哪条 Stream 取自任务声明（`TaskSpec.queue`），不由调用方指定。
 - **Scheduler**：`TaskScheduler` 为 `cron` / `interval` 两种周期模式创建对应的
   触发器，到期后走与 `direct` 相同的入队路径。每个 Worker **自己**也持有一个

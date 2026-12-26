@@ -5,6 +5,7 @@ from uuid import uuid4
 import anyio
 import pytest
 from redis.asyncio import Redis as AsyncRedis
+from result import Ok
 
 from binomic.broker import Message
 from binomic.broker.constants import DEFAULT_NAMESPACE
@@ -37,8 +38,15 @@ class TestMultiModulePipeline:
         )
 
         async with client:
-            await client.submit(Message(task="write_multi_a", args=[probe_dsn, key_a]))
-            await client.submit(Message(task="write_multi_b", args=[probe_dsn, key_b]))
+            res_a = await client.submit(
+                Message(task="write_multi_a", args=[probe_dsn, key_a])
+            )
+            res_b = await client.submit(
+                Message(task="write_multi_b", args=[probe_dsn, key_b])
+            )
+
+            assert isinstance(res_a, Ok)
+            assert isinstance(res_b, Ok)
 
             executed = False
             with anyio.move_on_after(EXECUTION_TIMEOUT):

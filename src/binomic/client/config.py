@@ -24,7 +24,9 @@ class BinomicConfig(BaseStruct):
     consume capacity.
     ``dlq_retention`` is how long a record may sit in a queue's dead-letter
     queue before the worker's periodic sweep deletes it; ``None`` disables
-    the sweep and keeps DLQ records forever.
+    the sweep and keeps DLQ records forever. ``result_ttl`` is how long task
+    outcomes remain readable after completion; ``None`` keeps them until
+    deleted explicitly.
     ``worker_init`` runs once per worker subprocess before its event loop
     starts (the hook for installing OpenTelemetry SDK providers), and
     ``otel_enabled`` gates all telemetry — with the default ``False`` binomic
@@ -46,6 +48,7 @@ class BinomicConfig(BaseStruct):
     reclaim_interval: float = 30.0
 
     dlq_retention: float | None = 7 * 86400.0
+    result_ttl: float | None = 600.0
 
     capacity: int | None = None
 
@@ -65,4 +68,10 @@ class BinomicConfig(BaseStruct):
                 f"`dlq_retention` must be None or a positive number, "
                 f"got {self.dlq_retention}",
                 extra={"field": "dlq_retention", "dlq_retention": self.dlq_retention},
+            )
+
+        if self.result_ttl is not None and self.result_ttl <= 0:
+            raise ValidationError(
+                f"`result_ttl` must be None or a positive number, got {self.result_ttl}",
+                extra={"field": "result_ttl", "result_ttl": self.result_ttl},
             )

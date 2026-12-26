@@ -1,7 +1,14 @@
 import functools
 import inspect
 from collections.abc import Callable, Coroutine
-from typing import TYPE_CHECKING, Any, ClassVar, Self, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    Self,
+    overload,
+)
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -38,7 +45,7 @@ class _ErrorCatcher:
     def _translate(
         self,
         exc_val: BaseException | None,
-    ) -> bool:
+    ) -> Literal[False]:
 
         if exc_val is None:
             return False
@@ -66,7 +73,7 @@ class _ErrorCatcher:
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: "TracebackType | None",
-    ) -> bool:
+    ) -> Literal[False]:
 
         return self._translate(exc_val)
 
@@ -79,7 +86,7 @@ class _ErrorCatcher:
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: "TracebackType | None",
-    ) -> bool:
+    ) -> Literal[False]:
 
         return self._translate(exc_val)
 

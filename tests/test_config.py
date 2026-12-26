@@ -65,3 +65,22 @@ class TestBinomicConfig:
 
         with pytest.raises(ValidationError, match="dlq_retention"):
             BinomicConfig(queues=["default"], dlq_retention=-1.0)
+
+    def test_result_ttl_defaults_to_six_hundred_seconds(self) -> None:
+
+        assert BinomicConfig(queues=["default"]).result_ttl == 600.0
+
+    def test_accepts_result_ttl_overrides(self) -> None:
+
+        assert BinomicConfig(queues=["default"], result_ttl=120.0).result_ttl == 120.0
+        assert BinomicConfig(queues=["default"], result_ttl=None).result_ttl is None
+
+    def test_rejects_non_positive_result_ttl(self) -> None:
+
+        with pytest.raises(ValidationError, match="result_ttl") as excinfo:
+            BinomicConfig(queues=["default"], result_ttl=0)
+
+        assert excinfo.value.extra == {"field": "result_ttl", "result_ttl": 0}
+
+        with pytest.raises(ValidationError, match="result_ttl"):
+            BinomicConfig(queues=["default"], result_ttl=-5.0)

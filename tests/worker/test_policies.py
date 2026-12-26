@@ -21,6 +21,7 @@ class TestWorkerPolicy:
         assert policy.heartbeat_interval == 5.0
         assert policy.reclaim_interval == 30.0
         assert policy.dlq_retention == 7 * 86400.0
+        assert policy.result_ttl == 600.0
 
 
 class TestMasterPolicy:

@@ -204,6 +204,35 @@ async def slow_hooked() -> None:
 
 @task("default", mode="direct", on_dead=note_dead)
 async def aged_hooked() -> None: ...
+
+
+@task("default", mode="direct", result=True)
+async def ok_value(x: int) -> dict[str, int]:
+    return {"double": x * 2}
+
+
+@task("default", mode="direct", result=True)
+async def ok_none() -> None:
+    return None
+
+
+@task("default", mode="direct", result=True)
+async def unserializable() -> object:
+    return object()
+
+
+@task("default", mode="direct", result=True)
+async def boom_result() -> None:
+    raise ValueError("boom result")
+
+
+@task("default", mode="direct", result=True)
+async def slow_result() -> None:
+    await anyio.sleep(2.0)
+
+
+@task("default", mode="direct", result=True)
+async def aged_result() -> None: ...
 """
 
 

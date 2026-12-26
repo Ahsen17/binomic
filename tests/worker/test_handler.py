@@ -15,7 +15,7 @@ from opentelemetry import trace as otel_trace
 from opentelemetry.trace import SpanKind, StatusCode
 from pytest_mock import MockerFixture
 
-from binomic.broker import Message, MessageEntry, RedisBroker
+from binomic.broker import Message, MessageEntry, Outcome, RedisBroker
 from binomic.otel import telemetry
 from binomic.task import DuplicateTaskError
 from binomic.worker import WorkerHandler, WorkerPolicy
@@ -767,3 +767,239 @@ class TestMultiModuleDiscovery:
 
         finally:
             await broker.close()
+
+
+class TestResultOutcomes:
+    async def test_result_false_skips_saving_outcome(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+    ) -> None:
+
+        e = await make_handler()
+        msg = Message(task="ok")
+        await e.broker.enqueue("default", msg)
+        entry = await deliver_entry(e.broker, "default", "c1")
+
+        await e.handler.handle(entry)
+
+        assert await e.broker.result_read("default", str(msg.id)) is None
+
+    async def test_result_true_persists_ok_value_and_none(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+        mocker: MockerFixture,
+    ) -> None:
+
+        e = await make_handler(result_ttl=120.0)
+        spy = mocker.spy(e.broker, "result_save")
+
+        m1 = Message(task="ok_value", args=[7])
+        await e.broker.enqueue("default", m1)
+        await e.handler.handle(await deliver_entry(e.broker, "default", "c1"))
+
+        m2 = Message(task="ok_none")
+        await e.broker.enqueue("default", m2)
+        await e.handler.handle(await deliver_entry(e.broker, "default", "c1"))
+
+        out1 = await e.broker.result_read("default", str(m1.id))
+        out2 = await e.broker.result_read("default", str(m2.id))
+
+        assert out1 is not None
+        assert out1.status == "ok"
+        assert out1.value == {"double": 14}
+
+        assert out2 is not None
+        assert out2.status == "ok"
+        assert out2.value is None
+
+        assert spy.call_args_list[0].kwargs["ttl"] == 120.0
+        assert await pending_count(e.broker) == 0
+
+    async def test_unserializable_return_saves_error_and_still_acks(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+    ) -> None:
+
+        e = await make_handler()
+        msg = Message(task="unserializable")
+        await e.broker.enqueue("default", msg)
+        entry = await deliver_entry(e.broker, "default", "c1")
+
+        await e.handler.handle(entry)
+
+        assert await pending_count(e.broker) == 0
+        assert await stream_entry_ids(e.broker) == []
+
+        outcome = await e.broker.result_read("default", str(msg.id))
+
+        assert outcome is not None
+        assert outcome.status == "error"
+        assert outcome.error is not None
+        assert "TypeError" in outcome.error
+
+    async def test_retry_does_not_write_outcome_while_dlq_writes_dead(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+        set_backoff: Callable[[float], None],
+    ) -> None:
+
+        set_backoff(10.0)
+        e = await make_handler(max_attempts=2)
+
+        retry_msg = Message(task="boom_result", attempt=1)
+        await e.broker.enqueue("default", retry_msg)
+        await e.handler.handle(await deliver_entry(e.broker, "default", "c1"))
+
+        assert await e.broker.result_read("default", str(retry_msg.id)) is None
+
+        dead_msg = Message(task="boom_result", attempt=2)
+        await e.broker.enqueue("default", dead_msg)
+        await e.handler.handle(await deliver_entry(e.broker, "default", "c1"))
+
+        dead_out = await e.broker.result_read("default", str(dead_msg.id))
+
+        assert dead_out is not None
+        assert dead_out.status == "dead"
+        assert dead_out.reason == "max_attempts"
+        assert dead_out.error == "ValueError: boom result"
+
+    async def test_timeout_and_expired_write_dead_outcome(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+    ) -> None:
+
+        e = await make_handler(task_timeout=0.05)
+
+        slow_msg = Message(task="slow_result")
+        await e.broker.enqueue("default", slow_msg)
+        await e.handler.handle(await deliver_entry(e.broker, "default", "c1"))
+
+        slow_out = await e.broker.result_read("default", str(slow_msg.id))
+
+        assert slow_out is not None
+        assert slow_out.status == "dead"
+        assert slow_out.reason == "timeout"
+        assert slow_out.error == "TimeoutError"
+
+        expired_msg = Message(task="aged_result")
+        await e.broker.enqueue("default", expired_msg)
+        aged_entry = await deliver_entry(e.broker, "default", "c1")
+        aged_entry = MessageEntry(
+            id=aged_entry.id,
+            queue=aged_entry.queue,
+            message=aged_entry.message,
+            enqueued_at=time.time() - 10.0,
+        )
+
+        await e.handler.handle(aged_entry)
+
+        exp_out = await e.broker.result_read("default", str(expired_msg.id))
+
+        assert exp_out is not None
+        assert exp_out.status == "dead"
+        assert exp_out.reason == "expired"
+        assert exp_out.error is None
+
+    async def test_degrades_gracefully_without_capability_or_on_save_error(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+        caplog: pytest.LogCaptureFixture,
+        mocker: MockerFixture,
+    ) -> None:
+
+        class MinimalBroker:
+            def __init__(self) -> None:
+
+                self.acked: list[MessageEntry] = []
+
+            async def enqueue(self, queue: str, message: Message) -> None: ...
+
+            async def acquire(self, consumer: str, count: int) -> list[MessageEntry]:
+
+                return []
+
+            async def ack(self, entry: MessageEntry) -> int:
+
+                self.acked.append(entry)
+                return 1
+
+            async def dead(self, entry: MessageEntry) -> int:
+
+                return 1
+
+            async def retry(self, entry: MessageEntry) -> int:
+
+                return 1
+
+            async def reclaim(
+                self,
+                consumer: str,
+                min_idle_ms: int,
+                count: int,
+                gc_idle_ms: int,
+            ) -> int:
+
+                return 0
+
+        minimal = MinimalBroker()
+        handler = WorkerHandler(
+            module_name="handlerapp",
+            consumer="test-worker",
+            broker=cast("Any", minimal),
+            worker_policy=WorkerPolicy(queues=["default"], concurrency=1),
+        )
+        entry = MessageEntry(
+            id="1-0",
+            queue="default",
+            message=Message(task="ok_value", args=[3]),
+            enqueued_at=time.time(),
+        )
+
+        with caplog.at_level(logging.WARNING):
+            await handler.handle(entry)
+
+        handler.close()
+
+        assert minimal.acked == [entry]
+        assert "BrokerResultCapability" in caplog.text
+
+        e = await make_handler()
+        mocker.patch.object(e.broker, "result_save", side_effect=RuntimeError("redis"))
+
+        m = Message(task="ok_value", args=[5])
+        await e.broker.enqueue("default", m)
+        await e.handler.handle(await deliver_entry(e.broker, "default", "c1"))
+
+        assert await pending_count(e.broker) == 0
+
+    async def test_result_save_cancellation_propagates_without_ack(
+        self,
+        make_handler: Callable[..., Any],
+        deliver_entry: Deliver,
+        mocker: MockerFixture,
+    ) -> None:
+
+        e = await make_handler()
+        mocker.patch.object(
+            e.broker,
+            "result_save",
+            side_effect=anyio.get_cancelled_exc_class(),
+        )
+        ack_spy = mocker.spy(e.broker, "ack")
+
+        m = Message(task="ok_value", args=[2])
+        await e.broker.enqueue("default", m)
+        entry = await deliver_entry(e.broker, "default", "c1")
+
+        with pytest.raises(anyio.get_cancelled_exc_class()):
+            await e.handler.handle(entry)
+
+        ack_spy.assert_not_called()
+        assert await pending_count(e.broker) == 1
+        assert isinstance(Outcome(id=m.id, status="ok", at=1.0), Outcome)

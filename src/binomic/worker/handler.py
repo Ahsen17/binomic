@@ -4,9 +4,14 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import anyio
+import msgspec
 import structlog
 
-from binomic.broker import BrokerTelemetryCapability
+from binomic.broker import (
+    BrokerResultCapability,
+    BrokerTelemetryCapability,
+    Outcome,
+)
 from binomic.otel import otel
 from binomic.otel.signatures import (
     DEAD_REASON,
@@ -28,6 +33,7 @@ from binomic.task.discover import normalize_module_names
 
 if TYPE_CHECKING:
     from binomic.broker import Broker, MessageEntry
+    from binomic.task import TaskSpec
 
     from .policies import WorkerPolicy
 
@@ -251,7 +257,7 @@ class WorkerHandler:
                 started = time.perf_counter()
 
                 try:
-                    await spec(
+                    value = await spec(
                         *(entry.message.args or ()),
                         **(entry.message.kwargs or {}),
                     )
@@ -263,7 +269,7 @@ class WorkerHandler:
                             attributes=attributes,
                         )
 
-            await self._on_success(entry)
+            await self._on_success(entry, spec, value)
 
         except TaskNotFoundError:
             logger.warning(
@@ -310,7 +316,81 @@ class WorkerHandler:
 
             await self._on_retry(entry, exc)
 
-    async def _on_success(self, entry: "MessageEntry") -> None:
+    async def _save_outcome(
+        self,
+        entry: "MessageEntry",
+        outcome: "Outcome",
+    ) -> None:
+
+        if not isinstance(self._broker, BrokerResultCapability):
+            logger.warning(
+                "Result save skipped: broker lacks BrokerResultCapability",
+                task=entry.message.task,
+                message_id=str(entry.message.id),
+            )
+
+            return
+
+        try:
+            saved = await self._broker.result_save(
+                entry.queue,
+                outcome,
+                ttl=self._policy.result_ttl,
+            )
+
+        except Exception:
+            logger.warning(
+                "Result save failed",
+                task=entry.message.task,
+                message_id=str(entry.message.id),
+                exc_info=True,
+            )
+
+            return
+
+        if not saved:
+            logger.warning(
+                "Result save degraded",
+                task=entry.message.task,
+                message_id=str(entry.message.id),
+            )
+
+    async def _on_success(
+        self,
+        entry: "MessageEntry",
+        spec: "TaskSpec | None" = None,
+        value: Any = None,
+    ) -> None:
+
+        if spec is not None and spec.result:
+            outcome = Outcome(
+                id=entry.message.id,
+                status="ok",
+                value=value,
+                at=time.time(),
+            )
+
+            try:
+                outcome.to_json()
+
+            except (TypeError, msgspec.EncodeError) as err:
+                logger.warning(
+                    "Result encoding failed",
+                    task=entry.message.task,
+                    message_id=str(entry.message.id),
+                    error=str(err),
+                )
+
+                outcome = Outcome(
+                    id=entry.message.id,
+                    status="error",
+                    error=(
+                        f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+                    ),
+                    at=time.time(),
+                )
+
+            await self._save_outcome(entry, outcome)
 
         await self._broker.ack(entry)
 
@@ -347,11 +427,33 @@ class WorkerHandler:
                 },
             )
 
+        spec: TaskSpec | None = None
+
         try:
-            hook = self._registry.get(entry.message.task).on_dead_hook
+            spec = self._registry.get(entry.message.task)
 
         except TaskNotFoundError:
             return
+
+        if spec.result:
+            error_text = (
+                None
+                if exc is None
+                else (f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__)
+            )
+
+            await self._save_outcome(
+                entry,
+                Outcome(
+                    id=entry.message.id,
+                    status="dead",
+                    reason=reason,
+                    error=error_text,
+                    at=time.time(),
+                ),
+            )
+
+        hook = spec.on_dead_hook
 
         if hook is None:
             return

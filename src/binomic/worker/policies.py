@@ -18,6 +18,8 @@ class WorkerPolicy(BaseStruct):
     fetch loop; ``heartbeat_interval`` and ``reclaim_interval`` set the
     liveness beat and crash-recovery cadence. ``dlq_retention`` is the age
     after which the periodic sweep deletes DLQ records (``None`` disables it).
+    ``result_ttl`` is how long task outcomes stay readable in the broker
+    (``None`` keeps them until deleted explicitly).
 
     ``worker_init`` runs once per subprocess, in ``Worker.run`` before the
     event loop starts — the hook where an embedding application installs its
@@ -37,6 +39,7 @@ class WorkerPolicy(BaseStruct):
     reclaim_interval: float = 30.0
 
     dlq_retention: float | None = 7 * 86400.0
+    result_ttl: float | None = 600.0
 
     worker_init: Callable[[], None] | None = None
     otel_enabled: bool = False
